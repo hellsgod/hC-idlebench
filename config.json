@@ -1,0 +1,31 @@
+{
+  "governors": [
+    "menu",
+    "teo",
+    "nap"
+  ],
+  "rounds": 5,
+  "duration": 900,
+  "warmup": 120,
+  "rest": 30,
+  "workloads": [
+    "idle",
+    "periodic",
+    "random",
+    "cyclic",
+    "hackbench"
+  ],
+  "cyclic_intervals": [
+    200,
+    1000,
+    5000,
+    10000
+  ],
+  "cyclic_duration": 270,
+  "video": "",
+  "desktop_command": [],
+  "wayland_display": "wayland-0",
+  "burst_hashes": 250,
+  "battery_sample_s": 15,
+  "inhibit": true
+}

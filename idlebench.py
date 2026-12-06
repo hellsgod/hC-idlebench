@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+import math, threading, fcntl, re, argparse, csv, json, os, pathlib, random, signal, statistics, subprocess, sys, time, shutil, hashlib
+P=pathlib.Path
+SYS=P('/sys/devices/system/cpu/cpuidle'); GOV=SYS/'current_governor'
+BASE=P(__file__).resolve().parent
+
+def read(p): return p.read_text().strip()
+def writegov(g):
+    GOV.write_text(g+'\n')
+    if read(GOV)!=g: raise RuntimeError('Governor switch failed')
+def snapshot():
+    out={}
+    for p in P('/sys/devices/system/cpu').glob('cpu[0-9]*/cpuidle/state*/*'):
+        if p.name in ('usage','time','above','below','rejected'):
+            try: out[str(p)]=int(read(p))
+            except (OSError,ValueError): pass
+    return out
+
+def system_supply(d):
+    try:
+        kind=read(d/"type")
+        scope=read(d/"scope") if (d/"scope").exists() else "Unknown"
+        return scope!="Device" and (kind=="Battery" and (scope=="System" or d.name.startswith("BAT")) or kind in ("Mains","USB","USB_C","USB_PD","Wireless"))
+    except OSError: return False
+
+def battery():
+    out={}
+    for p in P('/sys/class/power_supply').glob('*/energy_now'):
+        try:
+            if system_supply(p.parent): out[str(p)]=int(read(p))
+        except (OSError,ValueError): pass
+    return out
+
+def dump(p,obj):
+    tmp=p.with_suffix('.tmp'); tmp.write_text(json.dumps(obj,indent=2,allow_nan=False)+'\n'); tmp.replace(p)
+def command(args,path):
+    with path.open('w') as f:
+        proc=subprocess.Popen(args,stdout=f,stderr=subprocess.STDOUT,start_new_session=True)
+        try:
+            if proc.wait(): raise subprocess.CalledProcessError(proc.returncode,args)
+        except BaseException:
+            if proc.poll() is None:
+                os.killpg(proc.pid,signal.SIGTERM)
+                try: proc.wait(timeout=10)
+                except subprocess.TimeoutExpired: os.killpg(proc.pid,signal.SIGKILL);proc.wait()
+            raise
+def workload(kind,seconds,seed,hashes=1000):
+    rng=random.Random(seed); schedule=[]; offset=0
+    while offset < seconds:
+        n=hashes if kind=='periodic' else rng.randint(max(1,hashes//3),hashes*4)
+        schedule.append((offset,n)); offset += .053 if kind=='periodic' else rng.uniform(.025,.16)
+    start=time.monotonic(); count=0; late=0; max_late=0; busy=0; payload=b'x'*4096
+    for offset,n in schedule:
+        deadline=start+offset; time.sleep(max(0,deadline-time.monotonic()))
+        t=time.monotonic(); delay=t-deadline; late+=delay>.001; max_late=max(max_late,delay)
+        for _ in range(n): hashlib.sha256(payload).digest()
+        busy+=time.monotonic()-t; count+=n
+    time.sleep(max(0,start+seconds-time.monotonic()))
+    print(json.dumps(dict(hash_operations=count,bursts=len(schedule),late_bursts=late,max_lateness_s=max_late,worker_busy_s=busy,worker_elapsed_s=time.monotonic()-start, schedule_sha256=hashlib.sha256(json.dumps(schedule).encode()).hexdigest())))
+
+def collect(paths):
+    out={}
+    for p in paths:
+        try: out[str(p)]=read(p)
+        except OSError: pass
+    return out
+
+def power_sample():
+    return collect(p for d in P('/sys/class/power_supply').glob('*') if system_supply(d) for p in (d/k for k in ('type','status','online','energy_now','power_now','current_now','voltage_now')))
+
+def thermal():
+    return collect(p for pattern in ('thermal_zone*/temp','thermal_zone*/type') for p in P('/sys/class/thermal').glob(pattern)) | collect(p for pattern in ('hwmon*/temp*_input','hwmon*/temp*_label','hwmon*/name') for p in P('/sys/class/hwmon').glob(pattern))
+
+def rapl():
+    paths={p.resolve() for pattern in ('*/energy_uj','*/*/energy_uj','*/*/*/energy_uj') for p in P('/sys/class/powercap').glob(pattern)}
+    return collect(q for p in sorted(paths) for q in (p,p.parent/'name',p.parent/'max_energy_range_uj'))
+
+def metadata():
+    cpu=read(P('/proc/cpuinfo')).split('\n\n')[0]
+    cpu='\n'.join(l for l in cpu.splitlines() if l.split(':')[0].strip() not in ('cpu MHz','bogomips'))
+    paths=list(P('/sys/devices/system/cpu').glob('cpufreq/policy*/scaling_governor'))+list(P('/sys/devices/system/cpu').glob('cpufreq/policy*/energy_performance_preference'))+[P('/sys/firmware/acpi/platform_profile')]
+    states=collect(p for p in P('/sys/devices/system/cpu').glob('cpu[0-9]*/cpuidle/state*/*') if p.name in ('name','desc','latency','residency','disable'))
+    nap=collect(p for d in (SYS/'nap',P('/sys/module/nap/parameters')) for p in d.glob('*') if p.is_file() and p.name in ('budget_ppm','power_milli','version','rating'))
+    return dict(cpu=cpu,power_policy=collect(paths),states=states,nap=nap,system_battery=any(system_supply(d) and collect([d/'type']).get(str(d/'type'))=='Battery' for d in P('/sys/class/power_supply').glob('*')))
+
+def parse_turbostat(path,row):
+    lines=read(path).splitlines()
+    for i,line in enumerate(lines):
+        m=re.fullmatch(r'\s*([0-9.]+) sec\s*',line)
+        if m: row['ts_duration_s']=float(m[1])
+        keys=line.split()
+        if ('Busy%' in keys or 'PkgWatt' in keys) and i+1<len(lines):
+            vals=lines[i+1].split()
+            if len(keys)==len(vals):
+                for k,v in zip(keys,vals):
+                    try:
+                        n=float(v)
+                        if math.isfinite(n): row['ts_'+k]=n
+                    except ValueError: pass
+    if 'ts_duration_s' in row:
+        for k in ('Pkg','Cor','RAM','GFX','Sys'):
+            if 'ts_'+k+'Watt' in row: row[k+'_energy_J']=row['ts_'+k+'Watt']*row['ts_duration_s']
+
+def summarize(root):
+    rows=[]
+    for p in sorted(root.glob('r*/result.json')):
+        d=json.loads(read(p)); rows.append(d)
+    if not rows:return
+    keys=sorted(set().union(*(r.keys() for r in rows)))
+    with (root/'results.csv').open('w') as f:
+        w=csv.DictWriter(f,fieldnames=keys);w.writeheader();w.writerows(rows)
+    with (root/'summary-full.txt').open('w') as f:
+        for kind in sorted({r['workload'] for r in rows}):
+            print('\n'+kind,file=f)
+            for g in sorted({r['governor'] for r in rows}):
+                rr=[r for r in rows if r['governor']==g and r['workload']==kind]
+                if not rr:continue
+                print(f'  {g}: n={len(rr)}',file=f)
+                for k in keys:
+                    vals=[r[k] for r in rr if isinstance(r.get(k),(int,float)) and k!='round']
+                    if vals: print(f'    {k}: median={statistics.median(vals):.5g}, min={min(vals):.5g}, max={max(vals):.5g}, sd={statistics.stdev(vals) if len(vals)>1 else float("nan"):.5g}',file=f)
+
+    compact=['ts_PkgWatt','Pkg_energy_J','ts_Pkg%pc8','ts_CPU%c1','idle_above_pct','idle_below_pct','hash_operations','Pkg_J_per_million_hashes','cyclic_p50_us','cyclic_p99_us','cyclic_p99.9_us','cyclic_max_us','cyclic_overflow','hackbench_s','worker_count','hashes_per_s','race_median_ms','race_total_work_s','race_max_ms','schbench_p50_us','schbench_p95_us','schbench_p99_us','schbench_p99.9_us','schbench_percentiles_parsed','battery_discharge_W','battery_power_now_W','late_bursts_pct','max_lateness_s','ts_CoreTmp','ts_PkgTmp']
+    compact += ['ts_Busy%','ts_CorWatt','Cor_energy_J'] + [k for k in keys if k.startswith(('schbench_wakeup_','schbench_request_','schbench_rps_','race_')) and k not in compact] + ['schbench_average_rps']
+    reference=json.loads(read(root/'manifest.json'))['config'].get('reference','menu')
+    with (root/'summary.txt').open('w') as f:
+        print('Median values; relative change vs '+reference+'; sample SD in full summary.',file=f)
+        for kind in sorted({r['workload'] for r in rows}):
+            groups={g:[r for r in rows if r['governor']==g and r['workload']==kind] for g in sorted({r['governor'] for r in rows})}
+            groups={g:rr for g,rr in groups.items() if rr}
+            print('\n'+kind+' | '+' | '.join(f'{g} (n={len(rr)})' for g,rr in groups.items()),file=f)
+            for k in compact:
+                med={g:statistics.median(v) for g,rr in groups.items() if (v:=[r[k] for r in rr if isinstance(r.get(k),(int,float))])}
+                if not med:continue
+                ref=med.get(reference); cells=[]
+                for g in groups:
+                    v=med.get(g);cells.append('—' if v is None else f'{v:.5g}'+((f' ({v-ref:+.1f} °C)' if k in ('ts_CoreTmp','ts_PkgTmp') else f' ({(v/ref-1)*100:+.1f}%)' if ref else '') if ref is not None and g!=reference else ''))
+                print(k+' | '+' | '.join(cells),file=f)
+            for g,rr in groups.items():
+                for w in sorted({r.get('warnings','') for r in rr}-{''}):print(f'  {g}: {w}',file=f)
+
+from extension import WORK as EXT_WORK, calibrate, calibrate_schbench
+PROFILES={'extension':(3,180,120,60,15,5),'quick':(1,60,60,30,15,5),'standard':(3,180,120,60,15,5),'extended':(5,600,300,120,30,10)}
+WORK=['idle','periodic','random','cyclic-200','cyclic-1000','cyclic-5000','cyclic-10000','hackbench']
+PROFILE_WORK={'quick':WORK+['schbench-0','schbench-75','race-to-idle'], 'standard':WORK+['partial-50','schbench-0','schbench-50','schbench-75','race-to-idle'], 'extended':WORK+EXT_WORK, 'extension':EXT_WORK}
+def duration_for(c,k):
+    return c['idle_duration'] if k=='idle' else c['cyclic_duration'] if k.startswith('cyclic') else 12 if k=='hackbench' else c['duration']
+def estimate(c,gs,kinds):
+    return len(gs)*c['rounds']*sum(duration_for(c,k)+c['warmup']+c['rest'] for k in kinds)
+def expanded(c):
+    return [x for k in c['workloads'] for x in ([f'cyclic-{i}' for i in c['cyclic_intervals']] if k=='cyclic' else [k])]
+def main():
+    ap=argparse.ArgumentParser();ap.add_argument('--config',default=str(BASE/'config.json'));ap.add_argument('--output');ap.add_argument('--resume',action='store_true');ap.add_argument('--quick',action='store_true');ap.add_argument('--profile',choices=PROFILES);ap.add_argument('--governors');ap.add_argument('--workloads');ap.add_argument('--runs',type=int);ap.add_argument('--reference');ap.add_argument('--estimate',action='store_true');ap.add_argument('--tui',action='store_true');ap.add_argument('--no-inhibit',action='store_true');a=ap.parse_args()
+    if a.tui or len(sys.argv)==1:
+        from tui import launch
+        return launch()
+    if not a.output: ap.error('--output required in CLI mode')
+    c=json.loads(read(P(a.config))); root=P(a.output).resolve()
+    if a.resume:
+        if json.loads(read(root/'manifest.json')).get('version')!='0.9': ap.error('Resume requires a v0.9 run; use recommend.py for older results')
+        if any((a.profile,a.quick,a.governors,a.workloads,a.runs,a.reference,a.no_inhibit)): ap.error('Resume uses saved configuration; omit overrides')
+        c=json.loads(read(root/'manifest.json'))['config']
+    else:
+        profile='quick' if a.quick else a.profile or 'standard'
+        r,i,d,cy,w,re_=PROFILES[profile];c.update(profile=profile,rounds=r,idle_duration=i,duration=d,cyclic_duration=cy,warmup=w,rest=re_)
+        if a.governors:c['governors']=a.governors.split(',')
+        c['workloads']=PROFILE_WORK[profile].copy()
+        if a.workloads:c['workloads']=a.workloads.split(',')
+        if a.runs is not None:c['rounds']=a.runs
+        if a.reference:c['reference']=a.reference
+        c['inhibit']=c.get('inhibit',True) and not a.no_inhibit
+    kinds=expanded(c);c['workloads']=kinds
+    if any(k not in WORK+EXT_WORK+['video','desktop'] for k in kinds) or len(set(kinds))!=len(kinds):ap.error('Invalid or duplicate workloads')
+    if any(c[k]<=0 for k in ('burst_hashes','battery_sample_s','duration','rounds','idle_duration','cyclic_duration')):ap.error('Positive settings required')
+    available=read(SYS/'available_governors').split();gs=[g for g in c['governors'] if g in available]
+    if not gs or len(set(gs))!=len(gs):ap.error('Select available unique governors')
+    c['reference']=c.get('reference') if c.get('reference') in gs else gs[0]
+    print(f'Estimated duration: {estimate(c,gs,kinds)/60:.1f} minutes; {len(gs)*len(kinds)*c["rounds"]} measurements',flush=True)
+    if a.estimate:return
+    if os.geteuid()!=0:ap.error('Run as root (sudo)')
+    from ownership import output_workspace
+    with output_workspace(root,a.resume) as (root,publish):
+        execute(a,c,kinds,gs,root,publish)
+
+def execute(a,c,kinds,gs,root,publish):
+    root.mkdir(parents=True,exist_ok=True)
+    lock=open('/run/lock/hc-idlebench.lock','w');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    print('Governors:',gs,'; unavailable:',set(c['governors'])-set(gs),flush=True)
+    required=['turbostat']+(['cyclictest'] if any(k.startswith('cyclic-') for k in kinds) else [])+(['hackbench'] if 'hackbench' in kinds else [])+(['schbench'] if any(k.startswith('schbench-') for k in kinds) else [])+(['mpv'] if 'video' in kinds else [])
+    for x in required:
+        if not shutil.which(x): raise RuntimeError('Missing executable: '+x)
+    if 'video' in kinds and not P(c['video']).is_file(): raise RuntimeError('Set video to a local file')
+    if 'desktop' in kinds and not c['desktop_command']: raise RuntimeError('Set desktop_command')
+    if any(k in kinds for k in ('video','desktop')) and not os.environ.get('SUDO_USER'): raise RuntimeError('GUI workloads require sudo from desktop user')
+    original=read(GOV)
+    if 'race-to-idle' in kinds and not a.resume:
+        c['race_calibration']=calibrate()
+    if any(k.startswith('schbench-') for k in kinds) and not a.resume:
+        c['schbench_calibration']=calibrate_schbench()
+        print('Schbench calibration:',c['schbench_calibration'],flush=True)
+    meta={'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':'0.9','original_governor':original,**metadata()}
+    if (root/'manifest.json').exists():
+        if not a.resume or json.loads(read(root/'manifest.json'))!=meta: raise RuntimeError('Existing run: use --resume with identical configuration and kernel')
+    else:
+        if any(root.glob('r*/result.json')): raise RuntimeError('Output already contains results')
+        dump(root/'manifest.json',meta)
+    versions={}
+    for x in required:
+        try:
+            v=subprocess.run([x,'--version'],capture_output=True,text=True,timeout=5); versions[x]=(v.stdout+v.stderr)[:4000]
+        except (OSError,subprocess.TimeoutExpired): pass
+    dump(root/'tool-versions.json',versions)
+    listed=subprocess.run(['turbostat','--list'],capture_output=True,text=True,check=True); (root/'turbostat-columns.txt').write_text(listed.stdout+listed.stderr)
+    publish()
+    def stop(*_): raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM,stop)
+    from inhibit import inhibit
+    with inhibit(c.get('inhibit',True)) as status:
+        dump(root/'inhibition.json',status)
+        print('Inhibition:',status,flush=True)
+        if status['enabled'] and any(status.get(k)!='acquired' for k in ('display','screen_lock','suspend')):
+            print('WARNING: Inhibition incomplete; configure desktop power settings manually.',flush=True)
+        try:
+            for r in range(c['rounds']):
+                order=gs[r%len(gs):]+gs[:r%len(gs)]
+                if (r//len(gs))%2: order.reverse()
+                for g in order:
+                    for selected in kinds:
+                        kind='cyclic' if selected.startswith('cyclic-') else selected
+                        intervals=[int(selected.split('-')[1])] if kind=='cyclic' else [0]
+                        for interval in intervals:
+                            name=kind+(f'-{interval}' if interval else ''); d=root/f'r{r+1:02d}-{g}-{name}';d.mkdir(exist_ok=True)
+                            if (d/'result.json').exists():continue
+                            print(f'Round {r+1}: {g} / {name}',flush=True);writegov(g);time.sleep(c['warmup']);time.sleep(c['rest'])
+                            before=snapshot(); bat=battery(); duration=duration_for(c,name); row={'round':r+1,'governor':g,'workload':name}
+                            if kind=='idle': cmd=['sleep',str(duration)]
+                            elif kind in ('periodic','random'):cmd=[sys.executable,__file__,'worker',kind,str(duration),str(r),str(c['burst_hashes'])]
+                            elif kind in EXT_WORK:cmd=[sys.executable,str(BASE/'extension.py'),kind,str(duration),json.dumps(c.get('race_calibration',[])),json.dumps(c.get('schbench_calibration'))]
+                            elif kind=='cyclic':cmd=['cyclictest','--mlockall','--smp','--priority=80','--interval='+str(interval),'--distance=0','--default-system','--histogram=10000','-D',str(c['cyclic_duration'])]
+                            elif kind=='hackbench':cmd=['hackbench','-s','512','-l',str(c.get('hackbench_loops',2000)),'-g','15','-f','25','-P']
+                            elif kind in ('video','desktop'):
+                                user=os.environ['SUDO_USER']; uid=os.stat('/run/user/'+str(os.environ['SUDO_UID'])).st_uid
+                                prefix=['sudo','-u',user,'env','XDG_RUNTIME_DIR=/run/user/'+str(uid),'WAYLAND_DISPLAY='+c['wayland_display'],'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/'+str(uid)+'/bus']
+                                cmd=prefix+(['mpv','--no-config','--hwdec=auto','--loop-file=inf','--length='+str(duration),'--no-osc',c['video']] if kind=='video' else c['desktop_command'])
+                                cmd=['timeout','--signal=INT','--kill-after=10',str(duration+15)]+cmd
+                            else:raise RuntimeError('Unknown workload '+kind)
+                            power=[]; stop_sampling=threading.Event()
+                            def sample():
+                                while not stop_sampling.is_set():
+                                    power.append({'monotonic_s':time.monotonic(),**power_sample()})
+                                    stop_sampling.wait(c['battery_sample_s'])
+                            t0=thermal(); e0=rapl(); start=time.monotonic(); sampler=threading.Thread(target=sample,daemon=True); sampler.start()
+                            try: command(['turbostat','--quiet','--Summary','--out',str(d/'turbostat.txt'),'--']+cmd,d/'workload.txt')
+                            finally: stop_sampling.set(); sampler.join()
+                            end=time.monotonic(); elapsed=end-start
+                            power.append({'monotonic_s':time.monotonic(),**power_sample()})
+                            dump(d/'power-samples.json',power); dump(d/'thermal.json',{'before':t0,'after':thermal()}); dump(d/'rapl.json',{'before':e0,'after':rapl()})
+                            after=snapshot(); delta={k:after[k]-v for k,v in before.items() if k in after and after[k]>=v};dump(d/'idle-delta.json',delta)
+                            for key in ('usage','above','below','rejected','time'): row['idle_'+key]=sum(v for k,v in delta.items() if k.endswith('/'+key))
+                            parse_turbostat(d/'turbostat.txt',row)
+                            if row['idle_usage']:
+                                for k in ('above','below'):
+                                    if any(x.endswith('/'+k) for x in delta): row['idle_'+k+'_pct']=100*row['idle_'+k]/row['idle_usage']
+                            if kind in ('periodic','random') or kind in EXT_WORK:
+                                w=json.loads(read(d/'workload.txt').splitlines()[-1]); row.update(w)
+                                if 'Pkg_energy_J' in row and w['hash_operations'] and not kind.startswith('schbench'): row['Pkg_J_per_million_hashes']=row['Pkg_energy_J']*1e6/w['hash_operations']
+                            row['elapsed_s']=elapsed
+                            for k,v in battery().items():
+                                if k in bat:row['battery_'+P(k).parent.name+'_delta_Wh']=(bat[k]-v)/1e6
+                            discharge=[v for k,v in row.items() if k.startswith('battery_') and k.endswith('_delta_Wh')]
+                            samples=[x for x in power if start<=x['monotonic_s']<=end]
+                            states={tuple(sorted((k,v) for k,v in x.items() if k.endswith('/online'))) for x in power}
+                            row['power_source_changed']=int(len(states)>1)
+                            row['battery_status_changed']=int(len({tuple(sorted((k,v) for k,v in x.items() if k.endswith('/status'))) for x in power})>1)
+                            on_ac=any(k.endswith('/online') and v=='1' for x in power for k,v in x.items())
+                            row['rapl_available']=int(bool(e0))
+                            row['battery_samples']=len(samples)
+                            if elapsed>=60 and not on_ac and not row['power_source_changed'] and not row['battery_status_changed'] and samples and all(any(k.endswith('/status') and v=='Discharging' for k,v in x.items()) for x in samples):
+                                watts=[sum(int(v) for k,v in x.items() if k.endswith('/power_now'))/1e6 for x in samples if any(k.endswith('/power_now') for k in x)]
+                                if len(watts)>=3:row['battery_power_now_W']=statistics.mean(watts)
+                                if discharge:row['battery_discharge_W']=sum(discharge)*3600/elapsed
+                            if 'bursts' in row:row['late_bursts_pct']=100*row['late_bursts']/row['bursts']
+                            warnings=[]
+                            if row['power_source_changed']:warnings.append('AC connection changed')
+                            if row['battery_status_changed']:warnings.append('Battery charging status changed')
+                            if not e0:warnings.append('Direct RAPL unavailable')
+                            if not on_ac and any(k.endswith('/status') for x in power for k in x):
+                                if elapsed<60:warnings.append('Battery window too short')
+                                elif 'battery_discharge_W' not in row and 'battery_power_now_W' not in row:warnings.append('Battery discharge measurement unavailable')
+                            if row.get('late_bursts_pct',0)>5:warnings.append('More than 5% late bursts')
+                            if kind.startswith('schbench'):
+                                if not c['schbench_calibration']['target_met']: warnings.append('Schbench calibration outside target')
+                                if not row.get('schbench_percentiles_parsed'): warnings.append('Schbench percentile parsing incomplete')
+                                if 'schbench_average_rps' not in row: warnings.append('Schbench average RPS unavailable')
+                            row['warnings']='; '.join(warnings)
+                            if kind=='cyclic':
+                                log=read(d/'workload.txt'); hist=[]; overflow=0
+                                for line in log.splitlines():
+                                    parts=line.split()
+                                    if len(parts)>1 and all(x.isdigit() for x in parts): hist.append((int(parts[0]),sum(map(int,parts[1:]))))
+                                    if line.startswith('# Max Latencies:'): row['cyclic_max_us']=max(map(int,re.findall(r'\d+',line)))
+                                    if line.startswith('# Histogram Overflows:'): overflow=sum(map(int,re.findall(r'\d+',line)))
+                                total=sum(n for _,n in hist)+overflow
+                                row['cyclic_overflow']=overflow
+                                if overflow:row['warnings']='; '.join(filter(None,[row['warnings'],f'Cyclictest histogram overflow: {overflow}']))
+                                for q in (50,95,99,99.9):
+                                    acc=0
+                                    for latency,n in hist:
+                                        acc+=n
+                                        if acc>=total*q/100 and total: row[f'cyclic_p{q}_us']=latency;break
+                            if kind=='hackbench':
+                                for l in read(d/'workload.txt').splitlines():
+                                    if l.startswith('Time:'):row['hackbench_s']=float(l.split()[1])
+                            dump(d/'result.json',row);summarize(root);publish()
+        finally:
+            writegov(original);summarize(root)
+            from recommend import evaluate
+            if list(root.glob('r*/result.json')): evaluate(root)
+            if any(k in EXT_WORK for k in kinds) and (root/'summary.txt').exists(): shutil.copyfile(root/'summary.txt',root/'extension-summary.txt')
+if __name__=='__main__':
+    if len(sys.argv)>1 and sys.argv[1]=='worker':workload(sys.argv[2],float(sys.argv[3]),int(sys.argv[4]),int(sys.argv[5]))
+    else:main()
