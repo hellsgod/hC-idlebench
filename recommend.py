@@ -4,10 +4,9 @@ from pathlib import Path
 from characteristics import battery_context, describe
 PROFILES={'Efficiency':(35,35,10,10,10),'Balanced':(25,25,20,20,10),'Responsive':(10,15,30,35,10)}
 NAMES=['Idle efficiency','Mixed efficiency','Wakeup latency','Responsiveness under load','Throughput']
-CY=[f'cyclic-{i}' for i in (200,1000,5000,10000)]
-BASE=['idle','periodic','random',*CY,'hackbench']
-EXT=['partial-25','partial-50','partial-75','schbench-0','schbench-50','schbench-75','race-to-idle']
-SETS={'quick':BASE+['schbench-0','schbench-75','race-to-idle'],'standard':BASE+['partial-50','schbench-0','schbench-50','schbench-75','race-to-idle'],'extended':BASE+EXT}
+CY=['cyclic-1000','cyclic-5000']
+CORE=['idle','periodic','random',*CY,'schbench-0','schbench-75','race-to-idle']
+SETS={p:CORE.copy() for p in ('quick','standard','extended')}
 def load(root):
     return json.loads((root/'manifest.json').read_text()),[json.loads(p.read_text()) for p in root.glob('r*/result.json')]
 def evaluate(root, extension=None, output=None):
@@ -20,8 +19,8 @@ def evaluate(root, extension=None, output=None):
         if em['config'].get('profile')!='extension': issues.append('Second source must be extension profile')
         rows=rows+er
     gs=m['governors']; n=m['config']['rounds']; profile=m['config'].get('profile','standard'); required=SETS.get(profile,[])
-    lines=['hC-idlebench — Governor recommendation (method 2)',f'Profile: {profile}; repetitions: {n}; measurements: {len(rows)}','Kernel: '+m['kernel'],'Governors: '+', '.join(gs),'Package energy is not whole-system energy.']
-    if extension: lines+=['Combined historical runs: separate sessions; round pairing only within each workload.','Standard scoring uses the standard subset; additional extension measurements are diagnostic.']
+    lines=['hC-idlebench — Governor recommendation (method 3)',f'Profile: {profile}; repetitions: {n}; measurements: {len(rows)}','Kernel: '+m['kernel'],'Governors: '+', '.join(gs),'Package energy is not whole-system energy.']
+    if extension: lines+=['Combined historical runs: separate sessions; round pairing only within each workload.','Method 3 uses the reduced eight-workload subset; other measurements are diagnostic.']
     dest=Path(output) if output else root/'recommendation.txt'
     def emit(extra):
         dest.write_text('\n'.join(lines+extra)+'\n');return dest
@@ -51,9 +50,9 @@ def evaluate(root, extension=None, output=None):
             rr=[index.get((g,w,i)) for g in gs]
             if any(r is None for r in rr):issues.append(f'Missing measurement: {w} round {i}');continue
             if w in ('periodic','random','race-to-idle') and (len({(r.get('hash_operations'),r.get('schedule_sha256')) for r in rr})!=1 or not all(r.get('schedule_sha256') for r in rr)):issues.append(f'Work mismatch: {w} round {i}')
-    sch=[w for w in required if w.startswith('schbench-') and w!='schbench-0']; partial=[w for w in required if w.startswith('partial-')]
+    sch=[w for w in required if w.startswith('schbench-') and w!='schbench-0']
     # Equal weighting of workload families; each tuple is (workload, metric, direction).
-    groups=[[[('idle','ts_PkgWatt',-1)]], [[(w,'Pkg_J_per_million_hashes',-1) for w in ('periodic','random','race-to-idle')],[(w,'ts_PkgWatt',-1) for w in CY]], [[(w,k,-1) for w in CY for k in ('cyclic_p99_us','cyclic_p99.9_us')],[('schbench-0',k,-1) for k in ('schbench_wakeup_p99_us','schbench_wakeup_p99.9_us')]], [[(w,k,-1) for w in sch for k in ('schbench_wakeup_p99_us','schbench_wakeup_p99.9_us')],[(w,k,-1) for w in sch for k in ('schbench_request_p99_us','schbench_request_p99.9_us')],[(w,'schbench_average_rps',1) for w in sch]], [[('hackbench','hackbench_s',-1)],[(w,'hashes_per_s',1) for w in partial],[(w,'hashes_per_s',1) for w in sch]]]
+    groups=[[[('idle','ts_PkgWatt',-1)]], [[(w,'Pkg_J_per_million_hashes',-1) for w in ('periodic','random','race-to-idle')],[(w,'ts_PkgWatt',-1) for w in CY]], [[(w,k,-1) for w in CY for k in ('cyclic_p99_us','cyclic_p99.9_us')],[('schbench-0',k,-1) for k in ('schbench_wakeup_p99_us','schbench_wakeup_p99.9_us')]], [[(w,k,-1) for w in sch for k in ('schbench_wakeup_p99_us','schbench_wakeup_p99.9_us')],[(w,k,-1) for w in sch for k in ('schbench_request_p99_us','schbench_request_p99.9_us')],[(w,'schbench_average_rps',1) for w in sch]], [[(w,'hashes_per_s',1) for w in sch]]]
     for group in groups:
         for family in group:
             for w,k,d in family:
@@ -93,6 +92,6 @@ def evaluate(root, extension=None, output=None):
         else:lines.append(('Preliminary leader: ' if n<3 else 'Recommended under tested conditions: ')+best)
         lines.append('Round scores: '+'; '.join(g+' '+', '.join(f'{total(r[g]):.2f}' for r in rounds) for g in order))
     lines+=describe(gs,data,groups,n,battery_context(sources))
-    return emit(['','Heuristic scores, not statistical confidence. Equal weight per metric family within categories.','Request score capped by background throughput score; C-state counters diagnostic only.']+sorted(set(notes)))
+    return emit(['','Heuristic scores, not statistical confidence. Equal weight per metric family within categories.','Request score capped by background throughput score; throughput category uses background hashes/s only to avoid double-counting requests. C-state counters diagnostic only.']+sorted(set(notes)))
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('directory');p.add_argument('--extension');p.add_argument('--output');a=p.parse_args();print(evaluate(a.directory,a.extension,a.output).read_text())

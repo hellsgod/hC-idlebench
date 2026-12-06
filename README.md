@@ -173,3 +173,28 @@ are excluded. A battery warning does not imply testing on battery power.
 Re-evaluate old runs with `python recommend.py RUN --extension EXTENSION --output REPORT`.
 Incomplete or quality-rejected integrated comparisons do not produce characteristics.
 Resume requires v0.9; use the original runner for unfinished older runs.
+
+## v0.10 — Reduced benchmark suite (current defaults)
+
+This section supersedes earlier profile and scoring descriptions. Quick,
+Standard and Extended all select eight workloads: idle, periodic, random,
+cyclic-1000, cyclic-5000, schbench-0, schbench-75 and race-to-idle.
+Quick uses one repetition; Standard three; Extended five. Standard and
+Extended use identical durations and warmup/rest settings. Idle is 180 s,
+cyclic tests 60 s each, other workloads 120 s each. Quick uses 60 s idle
+and other workloads, 30 s cyclic tests. All use 15 s warmup and 5 s rest.
+For three governors the estimates are 29, 159 and 265 minutes respectively,
+excluding calibration and overhead. The other workloads remain selectable
+via --workloads or the TUI workload menu. Extension remains available.
+
+Method 3 retains the five category weights and tolerances of method 2.
+Only the eight core workloads contribute to integrated scores; additional
+selected workloads are diagnostic. Throughput uses loaded schbench background
+hashes/s; request throughput remains in responsiveness and is capped by the
+background score. This avoids adding request throughput twice. Missing core
+workloads prevent integrated scoring. Historical standard and extension runs
+can be reanalysed with the same command as before; method 3 scores are not
+numerically interchangeable with method 2. Battery context and governor
+characteristics are unchanged. Resume requires v0.10; finish older runs with
+their original runner. Selection was informed by three tested platforms and
+is not proof that omitted workloads are redundant on every CPU.

@@ -140,9 +140,10 @@ def summarize(root):
                 for w in sorted({r.get('warnings','') for r in rr}-{''}):print(f'  {g}: {w}',file=f)
 
 from extension import WORK as EXT_WORK, calibrate, calibrate_schbench
-PROFILES={'extension':(3,180,120,60,15,5),'quick':(1,60,60,30,15,5),'standard':(3,180,120,60,15,5),'extended':(5,600,300,120,30,10)}
+PROFILES={'extension':(3,180,120,60,15,5),'quick':(1,60,60,30,15,5),'standard':(3,180,120,60,15,5),'extended':(5,180,120,60,15,5)}
 WORK=['idle','periodic','random','cyclic-200','cyclic-1000','cyclic-5000','cyclic-10000','hackbench']
-PROFILE_WORK={'quick':WORK+['schbench-0','schbench-75','race-to-idle'], 'standard':WORK+['partial-50','schbench-0','schbench-50','schbench-75','race-to-idle'], 'extended':WORK+EXT_WORK, 'extension':EXT_WORK}
+from recommend import SETS
+PROFILE_WORK={**SETS, 'extension':EXT_WORK}
 def duration_for(c,k):
     return c['idle_duration'] if k=='idle' else c['cyclic_duration'] if k.startswith('cyclic') else 12 if k=='hackbench' else c['duration']
 def estimate(c,gs,kinds):
@@ -157,7 +158,7 @@ def main():
     if not a.output: ap.error('--output required in CLI mode')
     c=json.loads(read(P(a.config))); root=P(a.output).resolve()
     if a.resume:
-        if json.loads(read(root/'manifest.json')).get('version')!='0.9': ap.error('Resume requires a v0.9 run; use recommend.py for older results')
+        if json.loads(read(root/'manifest.json')).get('version')!='0.10': ap.error('Resume requires a v0.10 run; use recommend.py for older results')
         if any((a.profile,a.quick,a.governors,a.workloads,a.runs,a.reference,a.no_inhibit)): ap.error('Resume uses saved configuration; omit overrides')
         c=json.loads(read(root/'manifest.json'))['config']
     else:
@@ -198,7 +199,7 @@ def execute(a,c,kinds,gs,root,publish):
     if any(k.startswith('schbench-') for k in kinds) and not a.resume:
         c['schbench_calibration']=calibrate_schbench()
         print('Schbench calibration:',c['schbench_calibration'],flush=True)
-    meta={'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':'0.9','original_governor':original,**metadata()}
+    meta={'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':'0.10','original_governor':original,**metadata()}
     if (root/'manifest.json').exists():
         if not a.resume or json.loads(read(root/'manifest.json'))!=meta: raise RuntimeError('Existing run: use --resume with identical configuration and kernel')
     else:
