@@ -34,16 +34,20 @@ def battery():
 def dump(p,obj):
     tmp=p.with_suffix('.tmp'); tmp.write_text(json.dumps(obj,indent=2,allow_nan=False)+'\n'); tmp.replace(p)
 def command(args,path):
-    with path.open('w') as f:
-        proc=subprocess.Popen(args,stdout=f,stderr=subprocess.STDOUT,start_new_session=True)
+    with path.open('w') as f, path.with_name('stderr.txt').open('w') as err:
+        proc=subprocess.Popen(args,stdout=f,stderr=err,start_new_session=True)
         try:
             if proc.wait(): raise subprocess.CalledProcessError(proc.returncode,args)
-        except BaseException:
+        finally:
+            # Also clean up surviving descendants when the leader already exited.
+            try: os.killpg(proc.pid,signal.SIGTERM)
+            except ProcessLookupError: pass
             if proc.poll() is None:
-                os.killpg(proc.pid,signal.SIGTERM)
-                try: proc.wait(timeout=10)
-                except subprocess.TimeoutExpired: os.killpg(proc.pid,signal.SIGKILL);proc.wait()
-            raise
+                try: proc.wait(timeout=5)
+                except subprocess.TimeoutExpired: pass
+            try: os.killpg(proc.pid,signal.SIGKILL)
+            except ProcessLookupError: pass
+            proc.wait()
 def workload(kind,seconds,seed,hashes=1000):
     rng=random.Random(seed); schedule=[]; offset=0
     while offset < seconds:
@@ -105,7 +109,11 @@ def summarize(root):
     rows=[]
     for p in sorted(root.glob('r*/result.json')):
         d=json.loads(read(p)); rows.append(d)
-    if not rows:return
+    if not rows:
+        from activity import report
+        report(root,rows);return
+    from activity import report
+    report(root,rows)
     keys=sorted(set().union(*(r.keys() for r in rows)))
     with (root/'results.csv').open('w') as f:
         w=csv.DictWriter(f,fieldnames=keys);w.writeheader();w.writerows(rows)
@@ -147,7 +155,7 @@ PROFILE_WORK={**SETS, 'extension':EXT_WORK}
 def duration_for(c,k):
     return c['idle_duration'] if k=='idle' else c['cyclic_duration'] if k.startswith('cyclic') else 12 if k=='hackbench' else c['duration']
 def estimate(c,gs,kinds):
-    return len(gs)*c['rounds']*sum(duration_for(c,k)+c['warmup']+c['rest'] for k in kinds)
+    return len(gs)*c['rounds']*sum(duration_for(c,k)+c['warmup']+c['rest']+1 for k in kinds)
 def expanded(c):
     return [x for k in c['workloads'] for x in ([f'cyclic-{i}' for i in c['cyclic_intervals']] if k=='cyclic' else [k])]
 def main():
@@ -158,7 +166,7 @@ def main():
     if not a.output: ap.error('--output required in CLI mode')
     c=json.loads(read(P(a.config))); root=P(a.output).resolve()
     if a.resume:
-        if json.loads(read(root/'manifest.json')).get('version')!='0.10': ap.error('Resume requires a v0.10 run; use recommend.py for older results')
+        if json.loads(read(root/'manifest.json')).get('version')!='0.11': ap.error('Resume requires a v0.11 run; use recommend.py for older results')
         if any((a.profile,a.quick,a.governors,a.workloads,a.runs,a.reference,a.no_inhibit)): ap.error('Resume uses saved configuration; omit overrides')
         c=json.loads(read(root/'manifest.json'))['config']
     else:
@@ -199,7 +207,7 @@ def execute(a,c,kinds,gs,root,publish):
     if any(k.startswith('schbench-') for k in kinds) and not a.resume:
         c['schbench_calibration']=calibrate_schbench()
         print('Schbench calibration:',c['schbench_calibration'],flush=True)
-    meta={'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':'0.10','original_governor':original,**metadata()}
+    meta={'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':'0.11','original_governor':original,**metadata()}
     if (root/'manifest.json').exists():
         if not a.resume or json.loads(read(root/'manifest.json'))!=meta: raise RuntimeError('Existing run: use --resume with identical configuration and kernel')
     else:
@@ -232,8 +240,8 @@ def execute(a,c,kinds,gs,root,publish):
                         for interval in intervals:
                             name=kind+(f'-{interval}' if interval else ''); d=root/f'r{r+1:02d}-{g}-{name}';d.mkdir(exist_ok=True)
                             if (d/'result.json').exists():continue
-                            print(f'Round {r+1}: {g} / {name}',flush=True);writegov(g);time.sleep(c['warmup']);time.sleep(c['rest'])
-                            before=snapshot(); bat=battery(); duration=duration_for(c,name); row={'round':r+1,'governor':g,'workload':name}
+                            print(f'Round {r+1}: {g} / {name}',flush=True);writegov(g)
+                            duration=duration_for(c,name); row={'round':r+1,'governor':g,'workload':name}
                             if kind=='idle': cmd=['sleep',str(duration)]
                             elif kind in ('periodic','random'):cmd=[sys.executable,__file__,'worker',kind,str(duration),str(r),str(c['burst_hashes'])]
                             elif kind in EXT_WORK:cmd=[sys.executable,str(BASE/'extension.py'),kind,str(duration),json.dumps(c.get('race_calibration',[])),json.dumps(c.get('schbench_calibration'))]
@@ -245,14 +253,31 @@ def execute(a,c,kinds,gs,root,publish):
                                 cmd=prefix+(['mpv','--no-config','--hwdec=auto','--loop-file=inf','--length='+str(duration),'--no-osc',c['video']] if kind=='video' else c['desktop_command'])
                                 cmd=['timeout','--signal=INT','--kill-after=10',str(duration+15)]+cmd
                             else:raise RuntimeError('Unknown workload '+kind)
-                            power=[]; stop_sampling=threading.Event()
-                            def sample():
-                                while not stop_sampling.is_set():
-                                    power.append({'monotonic_s':time.monotonic(),**power_sample()})
-                                    stop_sampling.wait(c['battery_sample_s'])
-                            t0=thermal(); e0=rapl(); start=time.monotonic(); sampler=threading.Thread(target=sample,daemon=True); sampler.start()
-                            try: command(['turbostat','--quiet','--Summary','--out',str(d/'turbostat.txt'),'--']+cmd,d/'workload.txt')
-                            finally: stop_sampling.set(); sampler.join()
+                            from activity import sample as activity_sample
+                            for attempt in range(2):
+                                time.sleep(c['warmup']);time.sleep(c['rest'])
+                                try: dump(d/'background.json',activity_sample())
+                                except (OSError,ValueError) as e: dump(d/'background.json',{'error':str(e)})
+                                try:
+                                    power=[]; stop_sampling=threading.Event()
+                                    def sample():
+                                        while not stop_sampling.is_set():
+                                            power.append({'monotonic_s':time.monotonic(),**power_sample()})
+                                            stop_sampling.wait(c['battery_sample_s'])
+                                    before=snapshot(); bat=battery(); t0=thermal(); e0=rapl(); start=time.monotonic(); sampler=threading.Thread(target=sample,daemon=True); sampler.start()
+                                    try: command(['turbostat','--quiet','--Summary','--out',str(d/'turbostat.txt'),'--']+cmd,d/'workload.txt')
+                                    finally: stop_sampling.set(); sampler.join()
+                                except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+                                    idx=1
+                                    while (d/f'attempt-{idx:03d}').exists(): idx+=1
+                                    failed=d/f'attempt-{idx:03d}';failed.mkdir()
+                                    for filename in ('workload.txt','stderr.txt','turbostat.txt','background.json'):
+                                        if (d/filename).exists(): shutil.move(d/filename,failed/filename)
+                                    dump(failed/'failure.json',{'error':str(e),'returncode':getattr(e,'returncode',None),'command':e.cmd})
+                                    publish()
+                                    if attempt: raise SystemExit('Measurement failed twice. Resume using sudo ./idlebench.py --resume --output '+str(a.output)) from e
+                                    print('Measurement failed; retrying after warmup.',flush=True)
+                                else: break
                             end=time.monotonic(); elapsed=end-start
                             power.append({'monotonic_s':time.monotonic(),**power_sample()})
                             dump(d/'power-samples.json',power); dump(d/'thermal.json',{'before':t0,'after':thermal()}); dump(d/'rapl.json',{'before':e0,'after':rapl()})

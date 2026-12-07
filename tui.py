@@ -8,7 +8,7 @@ def menu(stdscr,title,items,pos=0):
         stdscr.erase(); h,w=stdscr.getmaxyx(); room=max(1,h-4); top=max(0,pos-room+1)
         def put(y,t,attr=0):
             if y<h-1 and w>2:stdscr.addnstr(y,1,t,w-2,attr)
-        put(0,'hC-idlebench v0.10 | '+title,curses.A_BOLD)
+        put(0,'hC-idlebench v0.11 | '+title,curses.A_BOLD)
         for i in range(top,min(len(items),top+room)):put(i-top+2,('> ' if i==pos else '  ')+items[i],curses.A_REVERSE if i==pos else 0)
         put(h-2,'Up/Down | Enter/Space select | Q back');stdscr.refresh();k=stdscr.getch()
         if k in (ord('q'),27):return None

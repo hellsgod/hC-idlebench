@@ -57,22 +57,29 @@ def run(kind,duration,cal,sch=None):
         return dict(**{f"race_{int(targets[i]*1000)}ms_{k}":v for i,vals in enumerate(groups) if vals for k,v in (("count",len(vals)),("median_ms",statistics.median(vals)),("max_ms",max(vals)))},hash_operations=n,bursts=len(times),late_bursts=sum(x>.001 for x in delays),max_lateness_s=max(delays,default=0),race_median_ms=statistics.median(times)*1000 if times else 0,race_total_work_s=sum(times),race_max_ms=max(times,default=0)*1000,schedule_sha256=hashlib.sha256(json.dumps(schedule).encode()).hexdigest())
     pct=int(kind.split('-')[1]); is_sch=kind.startswith('schbench'); workers=max(1,round(cpus*pct/100)) if pct else 0
     q=mp.Queue(); stop=mp.Event(); ps=[mp.Process(target=worker,args=(start,end+(.0 if not is_sch else 10),q,stop)) for _ in range(workers)]
-    for p in ps:p.start()
+    started=[]
     try:
+        for p in ps:p.start();started.append(p)
         if is_sch:
             time.sleep(max(0,start-time.monotonic())); t=time.monotonic()
-            result=subprocess.run(['schbench',*sch['args'],'-r',str(int(duration))],capture_output=True,text=True,check=True,timeout=duration+15)
-            elapsed=time.monotonic()-t; print(result.stdout+result.stderr,flush=True)
+            result=subprocess.run(['schbench',*sch['args'],'-r',str(int(duration))],capture_output=True,text=True,check=False,timeout=duration+15)
+            elapsed=time.monotonic()-t; print(result.stdout,flush=True); print(result.stderr,file=sys.stderr,flush=True); result.check_returncode()
         else:
             time.sleep(max(0,end-time.monotonic()));elapsed=duration
     finally:
         stop.set()
-        for p in ps:
+        for p in started:
             p.join(5)
-            if p.is_alive():p.terminate();p.join()
+            if p.is_alive():p.terminate();p.join(2)
+            if p.is_alive():p.kill();p.join()
     if any(p.exitcode!=0 for p in ps):raise RuntimeError('Background worker failed')
     n=sum(q.get(timeout=2) for p in ps); out=dict(worker_count=workers,hash_operations=n,hashes_per_s=n/elapsed,worker_elapsed_s=elapsed)
     if is_sch:
         out.update(parse_schbench(result.stdout+'\n'+result.stderr))
     return out
-if __name__=='__main__': print(json.dumps(run(sys.argv[1],float(sys.argv[2]),json.loads(sys.argv[3]),json.loads(sys.argv[4]) if len(sys.argv)>4 else None)))
+if __name__=='__main__':
+    try: print(json.dumps(run(sys.argv[1],float(sys.argv[2]),json.loads(sys.argv[3]),json.loads(sys.argv[4]) if len(sys.argv)>4 else None)))
+    except subprocess.TimeoutExpired as e:
+        for stream,value in ((sys.stdout,e.stdout),(sys.stderr,e.stderr)):
+            if value: print(value.decode(errors='replace') if isinstance(value,bytes) else value,file=stream,flush=True)
+        raise

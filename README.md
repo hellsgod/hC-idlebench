@@ -198,3 +198,26 @@ numerically interchangeable with method 2. Battery context and governor
 characteristics are unchanged. Resume requires v0.10; finish older runs with
 their original runner. Selection was informed by three tested platforms and
 is not proof that omitted workloads are redundant on every CPU.
+
+## v0.11: reliability and background activity diagnostics
+
+Workloads, measurement durations and recommendation method 3 are unchanged.
+Each measurement attempt now includes a one-second `/proc` activity sample outside
+its measurement window (`background.json`). CPU usage per process is expressed
+relative to one logical CPU; short-lived processes may be missed. The technical
+`diagnostics.txt` report lists failed attempts and flags a rising idle Busy% trend
+(at least three rounds, increase of at least 0.3 percentage points and at least
+2x, allowing a 0.05 percentage-point dip between rounds). This is a diagnostic
+heuristic, not a scoring rule or proof of interference. Public exports omit raw
+process diagnostics. Allow roughly two extra minutes for a three-governor Extended run.
+
+A nonzero workload exit triggers one retry with fresh warmup and measurement
+baselines. Failed attempts are preserved under `attempt-NNN` with stdout
+(`workload.txt`), stderr, turbostat output if available, and failure metadata.
+A second failure stops the run with a resume command. Resume requires v0.11;
+older results remain usable for offline evaluation. Calibration and setup failures
+are not automatically retried. Process-group cleanup covers descendants that
+remain in the workload process group, not independently detached processes.
+
+Exclude the benchmark and results directories from desktop file indexers (e.g.
+Baloo or Tracker) before testing. The benchmark does not change indexer settings.
