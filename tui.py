@@ -1,5 +1,5 @@
 """Keyboard-driven setup; no curses activity during measurement."""
-import curses, subprocess, sys, json, time
+import curses, subprocess, sys, json, time, os
 from idlebench import BASE, SYS, GOV, WORK, EXT_WORK, PROFILE_WORK, PROFILES, read, estimate
 
 def menu(stdscr,title,items,pos=0):
@@ -8,7 +8,7 @@ def menu(stdscr,title,items,pos=0):
         stdscr.erase(); h,w=stdscr.getmaxyx(); room=max(1,h-4); top=max(0,pos-room+1)
         def put(y,t,attr=0):
             if y<h-1 and w>2:stdscr.addnstr(y,1,t,w-2,attr)
-        put(0,'hC-idlebench v0.11 | '+title,curses.A_BOLD)
+        put(0,'hC-idlebench v0.12 | '+title,curses.A_BOLD)
         for i in range(top,min(len(items),top+room)):put(i-top+2,('> ' if i==pos else '  ')+items[i],curses.A_REVERSE if i==pos else 0)
         put(h-2,'Up/Down | Enter/Space select | Q back');stdscr.refresh();k=stdscr.getch()
         if k in (ord('q'),27):return None
@@ -41,10 +41,21 @@ def setup(stdscr):
             if choice==2:
                 folder=paths[i].parent
                 from recommend import evaluate
-                if not (folder/'recommendation.txt').exists(): evaluate(folder)
-                opts=['recommendation.txt','summary.txt','summary-full.txt']
+                if not (folder/'recommendation.txt').exists() and os.geteuid()!=0: evaluate(folder)
+                opts=['View graphical report','recommendation.txt','summary.txt','summary-full.txt']
                 j=menu(stdscr,'View report',opts)
-                if j is not None:viewer(stdscr,folder/opts[j])
+                if j==0:
+                    if os.geteuid()==0:
+                        menu(stdscr,'Open report as desktop user (not root)',['Back'])
+                    else:
+                        try:
+                            from report import generate
+                            path=generate(folder)
+                            subprocess.Popen(['xdg-open',path.resolve().as_uri()],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+                        except Exception as e:menu(stdscr,'Report error: '+str(e),['Back'])
+                elif j is not None:
+                    if (folder/opts[j]).exists():viewer(stdscr,folder/opts[j])
+                    else:menu(stdscr,'Report unavailable',['Back'])
                 continue
             return ['--resume','--output',str(paths[i].parent)]
         if choice==3:menu(stdscr,'System information',['Driver: '+read(SYS/'current_driver'),'Current: '+read(GOV),'Available: '+', '.join(available),'Back']);continue

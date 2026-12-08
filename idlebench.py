@@ -166,7 +166,7 @@ def main():
     if not a.output: ap.error('--output required in CLI mode')
     c=json.loads(read(P(a.config))); root=P(a.output).resolve()
     if a.resume:
-        if json.loads(read(root/'manifest.json')).get('version')!='0.11': ap.error('Resume requires a v0.11 run; use recommend.py for older results')
+        if json.loads(read(root/'manifest.json')).get('version')!='0.12': ap.error('Resume requires a v0.12 run; use recommend.py for older results')
         if any((a.profile,a.quick,a.governors,a.workloads,a.runs,a.reference,a.no_inhibit)): ap.error('Resume uses saved configuration; omit overrides')
         c=json.loads(read(root/'manifest.json'))['config']
     else:
@@ -207,7 +207,7 @@ def execute(a,c,kinds,gs,root,publish):
     if any(k.startswith('schbench-') for k in kinds) and not a.resume:
         c['schbench_calibration']=calibrate_schbench()
         print('Schbench calibration:',c['schbench_calibration'],flush=True)
-    meta={'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':'0.11','original_governor':original,**metadata()}
+    meta={'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':'0.12','original_governor':original,**metadata()}
     if (root/'manifest.json').exists():
         if not a.resume or json.loads(read(root/'manifest.json'))!=meta: raise RuntimeError('Existing run: use --resume with identical configuration and kernel')
     else:
@@ -342,6 +342,11 @@ def execute(a,c,kinds,gs,root,publish):
             writegov(original);summarize(root)
             from recommend import evaluate
             if list(root.glob('r*/result.json')): evaluate(root)
+            try:
+                from report import generate
+                generate(root)
+            except Exception as e:
+                print('WARNING: HTML report generation failed: '+str(e),file=sys.stderr)
             if any(k in EXT_WORK for k in kinds) and (root/'summary.txt').exists(): shutil.copyfile(root/'summary.txt',root/'extension-summary.txt')
 if __name__=='__main__':
     if len(sys.argv)>1 and sys.argv[1]=='worker':workload(sys.argv[2],float(sys.argv[3]),int(sys.argv[4]),int(sys.argv[5]))

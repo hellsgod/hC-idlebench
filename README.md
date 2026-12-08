@@ -1,3 +1,24 @@
+# v0.12 — Visualization & Usability
+
+A standalone English HTML report (`report.html`) is generated when a benchmark exits,
+including incomplete runs where a manifest exists. Existing scoring, workloads and
+measurement durations are unchanged. The report uses Method 3 and does not force a winner.
+Historical results can be rendered without root privileges:
+
+```sh
+python3 report.py results/20261207-140213
+python3 report.py /path/to/old/results --output /path/to/report.html
+```
+
+Open `report.html` in any modern browser, or use **View results → View graphical report**
+in the TUI as your normal desktop user (`xdg-open` required for automatic opening).
+No network, JavaScript or third-party Python libraries are required. Print to PDF using
+the browser. Expand technical details before printing if desired. Historical reports are
+re-evaluated using Method 3 without modifying existing TXT/JSON/CSV files; older runs
+may lack metrics required by Method 3. Only v0.12 runs can be resumed with v0.12.
+Bars use separate scales per metric except scores and C-state percentages.
+The HTML report is diagnostic presentation, not a new scoring method.
+
 # v0.9 — Integrated benchmark suite
 
 The v0.9 section below supersedes historical version notes.
