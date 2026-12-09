@@ -1,4 +1,5 @@
-"""Method 2: conservative, profile-specific comparison; no forced winner."""
+# SPDX-License-Identifier: GPL-3.0-only
+"""Method 3: conservative, profile-specific comparison; no forced winner."""
 import json, statistics as st, math, argparse
 from pathlib import Path
 from characteristics import battery_context, describe

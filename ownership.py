@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Keep privileged writes in private staging; publish using caller privileges."""
 import os, pathlib, tempfile, subprocess, sys, contextlib, tarfile, shutil
 
@@ -20,8 +21,12 @@ def output_workspace(destination, resume):
             archive=stage/'import.tar'
             with archive.open('wb') as f: user(['tar','-C',str(destination),'-cf','-','.'],stdout=f)
             with tarfile.open(archive) as t:
+                seen=set()
                 for m in t.getmembers():
-                    if not (m.isfile() or m.isdir()) or '..' in pathlib.PurePosixPath(m.name).parts or m.name.startswith('/') or m.name=='import.tar': raise RuntimeError('Unsafe resume archive')
+                    name=pathlib.PurePosixPath(m.name)
+                    if name in seen: raise RuntimeError('Duplicate resume archive member')
+                    seen.add(name)
+                    if not (m.isfile() or m.isdir()) or '..' in pathlib.PurePosixPath(m.name).parts or m.name.startswith('/') or pathlib.PurePosixPath(m.name)==pathlib.PurePosixPath('import.tar'): raise RuntimeError('Unsafe resume archive')
                     if m.isdir(): m.mode=0o700
                     else: m.mode=0o600
                     t.extract(m,stage,filter='data')

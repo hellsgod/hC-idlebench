@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Diagnostic-only /proc sampling outside benchmark measurement windows."""
 import os,time,pathlib,statistics
 P=pathlib.Path

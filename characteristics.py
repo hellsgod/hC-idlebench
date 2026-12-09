@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Descriptive comparisons; never modify recommendation scores."""
 import json, statistics as st
 

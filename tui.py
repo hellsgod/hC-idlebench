@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Keyboard-driven setup; no curses activity during measurement."""
 import curses, subprocess, sys, json, time, os
 from idlebench import BASE, SYS, GOV, WORK, EXT_WORK, PROFILE_WORK, PROFILES, read, estimate
@@ -8,7 +9,7 @@ def menu(stdscr,title,items,pos=0):
         stdscr.erase(); h,w=stdscr.getmaxyx(); room=max(1,h-4); top=max(0,pos-room+1)
         def put(y,t,attr=0):
             if y<h-1 and w>2:stdscr.addnstr(y,1,t,w-2,attr)
-        put(0,'hC-idlebench v0.12 | '+title,curses.A_BOLD)
+        put(0,'hC-idlebench v1.0.0 | '+title,curses.A_BOLD)
         for i in range(top,min(len(items),top+room)):put(i-top+2,('> ' if i==pos else '  ')+items[i],curses.A_REVERSE if i==pos else 0)
         put(h-2,'Up/Down | Enter/Space select | Q back');stdscr.refresh();k=stdscr.getch()
         if k in (ord('q'),27):return None
@@ -93,4 +94,6 @@ def launch():
     if args:
         # Replace UI process: no polling or redraw during benchmark.
         import os
-        os.execv(sys.executable,[sys.executable,str(BASE/'idlebench.py'),*args])
+        if os.geteuid()==0:
+            os.execv(sys.executable,[sys.executable,str(BASE/'idlebench.py'),*args])
+        os.execvp('sudo',['sudo','--',sys.executable,str(BASE/'idlebench.py'),*args])

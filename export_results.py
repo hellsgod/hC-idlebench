@@ -1,13 +1,52 @@
-"""Allowlisted public export: no raw host identifiers or sysfs paths."""
-import argparse,json,tarfile,tempfile
+# SPDX-License-Identifier: GPL-3.0-only
+"""Reduced public export. Run as an ordinary user; review before sharing."""
+import argparse,json,tarfile,tempfile,math,re
 from pathlib import Path
 from recommend import evaluate
 from characteristics import battery_context
-p=argparse.ArgumentParser();p.add_argument('directory');p.add_argument('archive');a=p.parse_args();src=Path(a.directory)
-with tempfile.TemporaryDirectory() as t:
-    dst=Path(t)/'idlebench-results';dst.mkdir();m=json.loads((src/'manifest.json').read_text());c=m['config']; safe={k:c[k] for k in ('rounds','profile','workloads','reference','duration','idle_duration','cyclic_duration','burst_hashes','hackbench_loops') if k in c}; mm={k:m[k] for k in ('kernel','driver','governors','version') if k in m};safe['schbench_calibration']={'target_met':c.get('schbench_calibration',{}).get('target_met',False)}; mm['system_battery']=battery_context([(src,m,[])]);mm['config']=safe;mm['cpu']='\n'.join(l for l in m.get('cpu','').splitlines() if l.split(':')[0].strip() in ('model name','vendor_id','cpu family','model','stepping'));(dst/'manifest.json').write_text(json.dumps(mm,indent=2))
-    keys={'round','governor','workload','hash_operations','schedule_sha256','late_bursts_pct','cyclic_overflow','power_source_changed','battery_status_changed','hackbench_s','cyclic_max_us'}|{'Pkg_J_per_million_hashes','hashes_per_s','schbench_average_rps','schbench_percentiles_parsed','cyclic_p99_us','cyclic_p99.9_us','schbench_wakeup_p99_us','schbench_wakeup_p99.9_us','schbench_request_p99_us','schbench_request_p99.9_us'}
-    for f in src.glob('r*/result.json'):
-        r=json.loads(f.read_text()); d=dst/f.parent.name;d.mkdir();(d/'result.json').write_text(json.dumps({k:v for k,v in r.items() if k in keys or k.startswith('ts_')},indent=2))
-    evaluate(dst)
-    with tarfile.open(a.archive,'w:gz') as z:z.add(dst,arcname=dst.name)
+
+TOKEN=re.compile(r'[A-Za-z0-9_.+%-]{1,128}')
+CPU=re.compile(r'[A-Za-z0-9 ()@.+_\-]{1,160}')
+WARNINGS={'AC connection changed','Battery charging status changed','Direct RAPL unavailable','Battery window too short','Battery discharge measurement unavailable','More than 5% late bursts','Schbench calibration outside target','Schbench percentile parsing incomplete','Schbench average RPS unavailable'}
+METRICS={'hash_operations','late_bursts_pct','cyclic_overflow','power_source_changed','battery_status_changed','hackbench_s','cyclic_max_us','Pkg_J_per_million_hashes','hashes_per_s','schbench_average_rps','schbench_percentiles_parsed','idle_above_pct','idle_below_pct','elapsed_s','Pkg_energy_J','Cor_energy_J','battery_discharge_W','battery_power_now_W'}
+METRICS |= {f'{prefix}_p{q}_us' for prefix in ('cyclic','schbench_wakeup','schbench_request') for q in ('50','90','95','99','99.9')}
+def token(v):
+    if not isinstance(v,str) or not TOKEN.fullmatch(v): raise ValueError('Invalid public metadata token')
+    return v
+
+def number(v): return type(v) in (int,float,bool) and math.isfinite(v)
+def export(src,archive):
+    src=Path(src)
+    with tempfile.TemporaryDirectory() as t:
+        dst=Path(t)/'idlebench-results';dst.mkdir()
+        m=json.loads((src/'manifest.json').read_text());c=m['config']
+        safe={k:c[k] for k in ('rounds','duration','idle_duration','cyclic_duration','burst_hashes','hackbench_loops') if k in c and number(c[k])}
+        safe.update(profile=token(c['profile']),workloads=[token(w) for w in c['workloads']],schbench_calibration={'target_met':c.get('schbench_calibration',{}).get('target_met') is True})
+        mm={k:token(m[k]) for k in ('kernel','driver','version') if k in m};mm['governors']=[token(g) for g in m['governors']];mm['system_battery']=battery_context([(src,m,[])]);mm['config']=safe
+        if m.get('original_governor'):mm['original_governor']=token(m['original_governor'])
+        cpu=[]
+        for l in m.get('cpu','').splitlines():
+            k,sep,v=l.partition(':');k=k.strip();v=v.strip()
+            if sep and k in ('model name','vendor_id','cpu family','model','stepping') and CPU.fullmatch(v) and k not in [x.split(':')[0].strip() for x in cpu]:cpu.append(f'{k}: {v}')
+        mm['cpu']='\n'.join(cpu);mm['public_export']=True
+        mm['archived_failed_attempts']=len(list(src.glob('r*/attempt-*/failure.json')))
+        (dst/'manifest.json').write_text(json.dumps(mm,indent=2))
+        for f in src.glob('r*/result.json'):
+            r=json.loads(f.read_text());i=r['round'];g=token(r['governor']);w=token(r['workload'])
+            if type(i) is not int or not 1<=i<=100:raise ValueError('Invalid round')
+            d=dst/f'r{i:02d}-{g}-{w}';d.mkdir()
+            out={k:v for k,v in r.items() if (k in METRICS or (k.startswith('ts_') and TOKEN.fullmatch(k))) and number(v)}
+            out.update(round=i,governor=g,workload=w)
+            if re.fullmatch(r'[0-9a-f]{64}',str(r.get('schedule_sha256',''))):out['schedule_sha256']=r['schedule_sha256']
+            warnings=[]
+            for msg in str(r.get('warnings','')).split('; '):
+                if msg in WARNINGS or re.fullmatch(r'Cyclictest histogram overflow: [0-9]+',msg):warnings.append(msg)
+                elif msg:warnings.append('Other warning (details omitted)')
+            out['warnings']='; '.join(warnings)
+            (d/'result.json').write_text(json.dumps(out,indent=2,allow_nan=False))
+        evaluate(dst)
+        with tarfile.open(archive,'w:gz') as z:z.add(dst,arcname=dst.name)
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('directory');p.add_argument('archive');a=p.parse_args();export(a.directory,a.archive)
+if __name__=='__main__':main()

@@ -1,0 +1,25 @@
+# Changelog
+
+## 1.0.0 — First public release
+
+- Finalize the validated release candidate, including retry progress and corrected overall score charts.
+- Include offline public example reports and documentation screenshots.
+- Keep Method 3, workloads and measurement logic unchanged.
+- Resume requires the same runner version; finish release-candidate runs with their original version.
+
+## 1.0.0-rc2
+
+- Fix HTML overall score charts by correctly parsing decimal scores.
+
+- Show measurement progress and attempt number after each warmup.
+- Preserve selected diagnostics and quality warnings in reduced public exports.
+- Document stock Arch kernel validation and public report workflow.
+- Benchmark workloads and scoring unchanged.
+
+## 1.0.0-rc1
+- Validate configuration and saved calibration arguments.
+- Acquire the benchmark lock before staging and import.
+- Start privileged benchmark actions from an unprivileged TUI using sudo.
+- Improve startup errors and document public export and limitations.
+- Adopt GPL-3.0-only, pending confirmation of third-party provenance.
+- Retain Method 3, workload definitions and graphical reports from v0.12.

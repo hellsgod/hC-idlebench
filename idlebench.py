@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 import math, threading, fcntl, re, argparse, csv, json, os, pathlib, random, signal, statistics, subprocess, sys, time, shutil, hashlib
 P=pathlib.Path
 SYS=P('/sys/devices/system/cpu/cpuidle'); GOV=SYS/'current_governor'
 BASE=P(__file__).resolve().parent
+VERSION='1.0.0'
 
 def read(p): return p.read_text().strip()
 def writegov(g):
@@ -160,13 +162,32 @@ def expanded(c):
     return [x for k in c['workloads'] for x in ([f'cyclic-{i}' for i in c['cyclic_intervals']] if k=='cyclic' else [k])]
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--config',default=str(BASE/'config.json'));ap.add_argument('--output');ap.add_argument('--resume',action='store_true');ap.add_argument('--quick',action='store_true');ap.add_argument('--profile',choices=PROFILES);ap.add_argument('--governors');ap.add_argument('--workloads');ap.add_argument('--runs',type=int);ap.add_argument('--reference');ap.add_argument('--estimate',action='store_true');ap.add_argument('--tui',action='store_true');ap.add_argument('--no-inhibit',action='store_true');a=ap.parse_args()
+    if sys.version_info < (3,12): ap.error('Python 3.12 or newer required')
     if a.tui or len(sys.argv)==1:
+        if not (SYS/'available_governors').is_file() or not GOV.is_file(): ap.error('CPUIdle governor interface unavailable')
         from tui import launch
         return launch()
     if not a.output: ap.error('--output required in CLI mode')
-    c=json.loads(read(P(a.config))); root=P(a.output).resolve()
+    root=P(a.output).absolute()
+    if not (SYS/'available_governors').is_file() or not GOV.is_file(): ap.error('CPUIdle governor interface unavailable')
+    if a.estimate:
+        if a.resume: ap.error('--estimate is not supported with --resume')
+        return prepare(a,root,lambda:None)
+    if os.geteuid()!=0: ap.error('Run as root (sudo)')
+    from ownership import output_workspace
+    lockfd=os.open('/run/lock/hc-idlebench.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    with os.fdopen(lockfd,'r+') as lock:
+        try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError: ap.error('Another hC-idlebench run is active')
+        with output_workspace(root,a.resume) as (stage,publish):
+            prepare(a,stage,publish)
+
+def prepare(a,root,publish):
+    ap=argparse.ArgumentParser(prog='idlebench.py')
+    c={} if a.resume else json.loads(read(P(a.config)))
+    if not isinstance(c,dict): ap.error('Configuration must be an object')
     if a.resume:
-        if json.loads(read(root/'manifest.json')).get('version')!='0.12': ap.error('Resume requires a v0.12 run; use recommend.py for older results')
+        if json.loads(read(root/'manifest.json')).get('version')!=VERSION: ap.error('Resume requires the same runner version; use recommend.py for older results')
         if any((a.profile,a.quick,a.governors,a.workloads,a.runs,a.reference,a.no_inhibit)): ap.error('Resume uses saved configuration; omit overrides')
         c=json.loads(read(root/'manifest.json'))['config']
     else:
@@ -178,6 +199,8 @@ def main():
         if a.runs is not None:c['rounds']=a.runs
         if a.reference:c['reference']=a.reference
         c['inhibit']=c.get('inhibit',True) and not a.no_inhibit
+    from validation import validate
+    validate(c,PROFILES,WORK+EXT_WORK+['video','desktop'],a.resume)
     kinds=expanded(c);c['workloads']=kinds
     if any(k not in WORK+EXT_WORK+['video','desktop'] for k in kinds) or len(set(kinds))!=len(kinds):ap.error('Invalid or duplicate workloads')
     if any(c[k]<=0 for k in ('burst_hashes','battery_sample_s','duration','rounds','idle_duration','cyclic_duration')):ap.error('Positive settings required')
@@ -187,13 +210,10 @@ def main():
     print(f'Estimated duration: {estimate(c,gs,kinds)/60:.1f} minutes; {len(gs)*len(kinds)*c["rounds"]} measurements',flush=True)
     if a.estimate:return
     if os.geteuid()!=0:ap.error('Run as root (sudo)')
-    from ownership import output_workspace
-    with output_workspace(root,a.resume) as (root,publish):
-        execute(a,c,kinds,gs,root,publish)
+    execute(a,c,kinds,gs,root,publish)
 
 def execute(a,c,kinds,gs,root,publish):
     root.mkdir(parents=True,exist_ok=True)
-    lock=open('/run/lock/hc-idlebench.lock','w');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     print('Governors:',gs,'; unavailable:',set(c['governors'])-set(gs),flush=True)
     required=['turbostat']+(['cyclictest'] if any(k.startswith('cyclic-') for k in kinds) else [])+(['hackbench'] if 'hackbench' in kinds else [])+(['schbench'] if any(k.startswith('schbench-') for k in kinds) else [])+(['mpv'] if 'video' in kinds else [])
     for x in required:
@@ -207,7 +227,7 @@ def execute(a,c,kinds,gs,root,publish):
     if any(k.startswith('schbench-') for k in kinds) and not a.resume:
         c['schbench_calibration']=calibrate_schbench()
         print('Schbench calibration:',c['schbench_calibration'],flush=True)
-    meta={'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':'0.12','original_governor':original,**metadata()}
+    meta={'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':VERSION,'original_governor':original,**metadata()}
     if (root/'manifest.json').exists():
         if not a.resume or json.loads(read(root/'manifest.json'))!=meta: raise RuntimeError('Existing run: use --resume with identical configuration and kernel')
     else:
@@ -240,7 +260,9 @@ def execute(a,c,kinds,gs,root,publish):
                         for interval in intervals:
                             name=kind+(f'-{interval}' if interval else ''); d=root/f'r{r+1:02d}-{g}-{name}';d.mkdir(exist_ok=True)
                             if (d/'result.json').exists():continue
-                            print(f'Round {r+1}: {g} / {name}',flush=True);writegov(g)
+                            writegov(g)
+                            progress = r*len(gs)*len(kinds)+order.index(g)*len(kinds)+kinds.index(selected)+1
+                            total = c['rounds']*len(gs)*len(kinds)
                             duration=duration_for(c,name); row={'round':r+1,'governor':g,'workload':name}
                             if kind=='idle': cmd=['sleep',str(duration)]
                             elif kind in ('periodic','random'):cmd=[sys.executable,__file__,'worker',kind,str(duration),str(r),str(c['burst_hashes'])]
@@ -256,6 +278,7 @@ def execute(a,c,kinds,gs,root,publish):
                             from activity import sample as activity_sample
                             for attempt in range(2):
                                 time.sleep(c['warmup']);time.sleep(c['rest'])
+                                print(f'[{progress}/{total}] Round {r+1}: {g} / {name} (attempt {attempt+1}/2)',flush=True)
                                 try: dump(d/'background.json',activity_sample())
                                 except (OSError,ValueError) as e: dump(d/'background.json',{'error':str(e)})
                                 try:
@@ -350,4 +373,7 @@ def execute(a,c,kinds,gs,root,publish):
             if any(k in EXT_WORK for k in kinds) and (root/'summary.txt').exists(): shutil.copyfile(root/'summary.txt',root/'extension-summary.txt')
 if __name__=='__main__':
     if len(sys.argv)>1 and sys.argv[1]=='worker':workload(sys.argv[2],float(sys.argv[3]),int(sys.argv[4]),int(sys.argv[5]))
-    else:main()
+    else:
+        try: main()
+        except (OSError,ValueError,KeyError,RuntimeError,subprocess.CalledProcessError) as e:
+            print(f'hC-idlebench: {e}',file=sys.stderr);sys.exit(1)

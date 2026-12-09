@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Experimental workloads. CPU worker counts refer to allowed logical CPUs."""
 import hashlib, json, multiprocessing as mp, os, sys, time, math, subprocess, re, statistics
 PAYLOAD=b'x'*4096
