@@ -116,11 +116,11 @@ GPL-3.0-only; see LICENSE. External benchmark tools are separate projects with t
 
 ## Example reports
 
-Reduced public reports from development and release-candidate runs (download and open locally):
+Explore real benchmark results directly in your browser. No download or installation required.
 
-- [Ryzen 9 9950X — Extended](docs/examples/Desktop.html)
-- [Ryzen 7 8845HS — Extended](docs/examples/IdeaPad.html)
-- [ThinkPad T480s — Extended](docs/examples/ThinkPad.html)
-- [ThinkPad T480s — stock Arch kernel, Quick](docs/examples/Arch.html)
-
-These illustrate the report format, not universal governor rankings.
+| Hardware | Architecture | Profile | Report |
+|---|---|---|---|
+| AMD Ryzen 9 9950X | Zen 5 | Extended | [View report](https://hellsgod.github.io/hC-idlebench/examples/Desktop.html) |
+| AMD Ryzen 7 8845HS | Zen 4 | Extended | [View report](https://hellsgod.github.io/hC-idlebench/examples/IdeaPad.html) |
+| Intel Core i7-8550U | Kaby Lake-R | Extended | [View report](https://hellsgod.github.io/hC-idlebench/examples/ThinkPad.html) |
+| Intel Core i7-8550U (Arch Linux kernel) | Kaby Lake-R | Quick | [View report](https://hellsgod.github.io/hC-idlebench/examples/Arch.html) |
