@@ -21,7 +21,9 @@ Screenshots from the v1.0.0-rc2 validation on a stock Arch Linux kernel.
 |---|---|
 | ![Main menu](docs/screenshots/main-menu.png) | ![Benchmark configuration](docs/screenshots/configuration.png) |
 
-[Custom workload selection](docs/screenshots/workloads.png)
+### Custom workload selection
+
+![Custom workload selection](docs/screenshots/workloads.png)
 
 ### Benchmark in progress
 
