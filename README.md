@@ -9,7 +9,10 @@ A standalone Linux CPU idle governor benchmark for exploring the trade-offs betw
 - Keyboard-driven TUI and CLI; automatic detection of available governors.
 - Repeated workloads, rotating governor order, raw measurements and CSV summaries.
 - Efficiency, Balanced and Responsive recommendations; no forced winner.
-- Offline HTML reports, background activity diagnostics, retry and resume.
+- Offline HTML reports with technical diagnostics.
+- Preflight background activity checks and sustained background activity diagnostics.
+- Read-only NAP configuration detection, consistency checks and per-measurement diagnostics.
+- Automatic workload retry, resume and inhibitor cleanup logging.
 
 ## Screenshots
 
@@ -79,6 +82,14 @@ All three use idle, periodic, random, cyclic-1000, cyclic-5000, schbench-0, schb
 
 Keep power source, power policy, display brightness and background activity constant. Exclude the benchmark directory from file indexing (e.g. Baloo or Tracker). Check inhibition status and manually prevent sleep, locking and display changes if necessary. Do not close the lid. Avoid active charging transitions where possible. For controlled governor comparisons use the same kernel; a governor-specific AutoFDO profile may influence results.
 
+### Background activity and preflight
+
+Before calibration, a 30-second preflight samples CPU activity in six intervals. A median system Busy of at least 1%, or a process using at least 5% of one logical CPU in four of six samples, triggers a diagnostic warning. Interactive runs can retry, continue or abort; non-interactive runs continue with a warning. These provisional thresholds are hardware-dependent and do not affect scores.
+
+### NAP configuration
+
+When available, NAP's `power_profile` and `prewake` settings are displayed in the TUI and recorded in the run manifest. hC-idlebench never changes these settings. Configure them externally before starting a run and keep them constant throughout the comparison. Missing interfaces are supported; unreadable settings are marked `[unreadable]`.
+
 ## Understanding results
 
 Open `report.html` in a browser or use View results in the TUI. No network is required. Generate a report for older runs without sudo:
@@ -98,7 +109,13 @@ Method 3 uses five categories with these weights (percent):
 
 Scores use medians, paired repetitions and tolerance bands. Differences within two points or inconsistent paired rounds can prevent a unique recommendation. Fewer than three repetitions are preliminary. Missing metrics and quality failures can prevent scoring. These are descriptive heuristics, not statistical confidence intervals. C-state counters are diagnostic, not scored. Package energy is not total system energy or battery life.
 
-Raw per-measurement data, summary.txt, summary-full.txt, recommendation.txt, diagnostics.txt and results.csv remain available. Failed workload attempts are archived separately and retried once. The background monitor samples process activity outside the measurement window.
+Raw per-measurement data, summary.txt, summary-full.txt, recommendation.txt, diagnostics.txt and results.csv remain available. Failed workload attempts are archived separately and retried once. The background monitor samples process activity outside the measurement window and provides diagnostics for sustained background activity.
+
+### NAP diagnostics and measurement quality
+
+Per-measurement `nap-before.json` and `nap-after.json` snapshots capture available configuration values and diagnostic data from `structure`, `latency` and `stats`. The HTML report includes NAP diagnostics. Configuration changes, unreadable settings or disappearance of previously recorded settings invalidate integrated recommendations. Changes in learned latency and statistics are diagnostic, not score penalties. Boundary sampling cannot detect transient configuration changes between snapshots.
+
+Inhibitor cleanup is recorded in `inhibition-cleanup.json`, including helper termination and release information. Successful helper exit is not independent proof that the desktop released an inhibitor. Older benchmark results remain readable even when these diagnostic files are absent.
 
 ## Public export and privacy
 
@@ -106,11 +123,21 @@ Raw per-measurement data, summary.txt, summary-full.txt, recommendation.txt, dia
 python3 export_results.py results/quick public-results.tar.gz
 ```
 
-The reduced export excludes raw logs, command lines, process snapshots and sysfs paths. It retains CPU model, kernel release and selected measurements. It retains selected diagnostic counters, known quality warnings and the number of failed attempts, but not their raw logs. Unknown warning text is omitted. Inspect it before sharing; CPU model and custom kernel names may still identify a system. It is not a complete backup and cannot be resumed. Generate public HTML from the extracted export, not from the original results. Raw results and HTML reports may contain identifying system information.
+The reduced export excludes raw logs, command lines, process snapshots, raw NAP diagnostics and sysfs paths. It retains CPU model, kernel release and selected measurements. It retains selected diagnostic counters, known quality warnings and the number of failed attempts, but not their raw logs. Unknown warning text is omitted. Inspect it before sharing; CPU model and custom kernel names may still identify a system. It is not a complete backup and cannot be resumed. Generate public HTML from the extracted export, not from the original results. Raw results and HTML reports may contain identifying system information.
 
 ## Tested hardware and limitations
 
 Development testing covered Intel Kaby Lake Refresh (ThinkPad T480s), AMD Zen 4 (Ryzen 7 8845HS) and Zen 5 (Ryzen 9 9950X). A Quick run with the official Arch Linux kernel (MENU and TEO only) was also validated on the ThinkPad T480s. Other hardware and desktop environments need further validation. Inhibition is best effort. Short-lived background processes may be missed; thermal stabilization is not automatic. Normal cleanup restores the original governor; forced termination or power loss cannot guarantee restoration. The release candidates were tested on linux-hC and stock Arch Linux; this does not establish compatibility with all systems.
+
+## Development and validation
+
+Run the automated NAP configuration regression tests without sudo:
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+See [CHANGELOG.md](CHANGELOG.md) for version-specific changes.
 
 ## License
 
@@ -118,7 +145,7 @@ GPL-3.0-only; see LICENSE. External benchmark tools are separate projects with t
 
 ## Example reports
 
-Explore real benchmark results directly in your browser. No download or installation required.
+Reduced public reports from development and release-candidate runs (download and open locally):
 
 | Hardware | Architecture | Profile | Report |
 |---|---|---|---|
@@ -128,13 +155,3 @@ Explore real benchmark results directly in your browser. No download or installa
 | Intel Core i7-8550U (Arch Linux kernel) | Kaby Lake-R | Quick | [View report](https://hellsgod.github.io/hC-idlebench/examples/Arch.html) |
 
 These illustrate the report format, not universal governor rankings.
-
-## 1.1.0 diagnostics
-
-A 30-second preflight samples CPU activity before calibration. Interactive runs can retry, continue or abort; non-interactive runs continue with a warning. Median system Busy >= 1% or a process using >= 5% of one logical CPU in four of six samples triggers a diagnostic warning, not a score penalty. These provisional thresholds are hardware-dependent.
-
-NAP settings are read only. The manifest records available power_profile and prewake values; per-measurement nap-before.json and nap-after.json capture configuration, structure, latency and stats. Configuration differences or missing previously recorded values invalidate integrated recommendations. Boundary sampling cannot detect transient changes between snapshots. Older runs remain readable; resume requires the same runner version.
-
-Inhibition cleanup is recorded in inhibition-cleanup.json. Helper exit is not independent proof that the desktop released an inhibitor. Raw process and NAP diagnostics remain private and are excluded from public exports.
-
-The TUI displays NAP configuration read-only. Missing interfaces are omitted; read failures are marked `[unreadable]` and invalidate comparisons. Run `python3 -m unittest discover -s tests` for configuration regression tests.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 — Stable release
+
+- Finalize rc2 after a successful 24-measurement Quick run on AMD Zen 4 with MENU, TEO and NAP.
+- Record NAP configuration and diagnostic snapshots, preflight activity and inhibitor cleanup.
+- Display NAP configuration read-only in the TUI and include configuration regression tests.
+- Preserve benchmark workloads, inhibition strategy and Method 3 scoring.
+- Resume requires the same runner version; finish release-candidate runs with their original version.
+
 ## 1.1.0-rc2
 
 - Fix NAP manifest path and share configuration capture with measurement snapshots.

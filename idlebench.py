@@ -4,7 +4,7 @@ import math, threading, fcntl, re, argparse, csv, json, os, pathlib, random, sig
 P=pathlib.Path
 SYS=P('/sys/devices/system/cpu/cpuidle'); GOV=SYS/'current_governor'
 BASE=P(__file__).resolve().parent
-VERSION='1.1.0-rc2'
+VERSION='1.1.0'
 
 def read(p): return p.read_text().strip()
 def writegov(g):
