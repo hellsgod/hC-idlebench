@@ -7,8 +7,8 @@ from characteristics import battery_context
 
 TOKEN=re.compile(r'[A-Za-z0-9_.+%-]{1,128}')
 CPU=re.compile(r'[A-Za-z0-9 ()@.+_\-]{1,160}')
-WARNINGS={'AC connection changed','Battery charging status changed','Direct RAPL unavailable','Battery window too short','Battery discharge measurement unavailable','More than 5% late bursts','Schbench calibration outside target','Schbench percentile parsing incomplete','Schbench average RPS unavailable'}
-METRICS={'hash_operations','late_bursts_pct','cyclic_overflow','power_source_changed','battery_status_changed','hackbench_s','cyclic_max_us','Pkg_J_per_million_hashes','hashes_per_s','schbench_average_rps','schbench_percentiles_parsed','idle_above_pct','idle_below_pct','elapsed_s','Pkg_energy_J','Cor_energy_J','battery_discharge_W','battery_power_now_W'}
+WARNINGS={'NAP configuration changed or unreadable','AC connection changed','Battery charging status changed','Direct RAPL unavailable','Battery window too short','Battery discharge measurement unavailable','More than 5% late bursts','Schbench calibration outside target','Schbench percentile parsing incomplete','Schbench average RPS unavailable'}
+METRICS={'nap_config_changed','hash_operations','late_bursts_pct','cyclic_overflow','power_source_changed','battery_status_changed','hackbench_s','cyclic_max_us','Pkg_J_per_million_hashes','hashes_per_s','schbench_average_rps','schbench_percentiles_parsed','idle_above_pct','idle_below_pct','elapsed_s','Pkg_energy_J','Cor_energy_J','battery_discharge_W','battery_power_now_W'}
 METRICS |= {f'{prefix}_p{q}_us' for prefix in ('cyclic','schbench_wakeup','schbench_request') for q in ('50','90','95','99','99.9')}
 def token(v):
     if not isinstance(v,str) or not TOKEN.fullmatch(v): raise ValueError('Invalid public metadata token')
@@ -28,6 +28,7 @@ def export(src,archive):
         for l in m.get('cpu','').splitlines():
             k,sep,v=l.partition(':');k=k.strip();v=v.strip()
             if sep and k in ('model name','vendor_id','cpu family','model','stepping') and CPU.fullmatch(v) and k not in [x.split(':')[0].strip() for x in cpu]:cpu.append(f'{k}: {v}')
+        mm['nap']={k:v for k,v in m.get('nap',{}).items() if k in ('/sys/devices/system/cpu/nap/power_profile','/sys/devices/system/cpu/nap/prewake') and isinstance(v,str) and TOKEN.fullmatch(v)}
         mm['cpu']='\n'.join(cpu);mm['public_export']=True
         mm['archived_failed_attempts']=len(list(src.glob('r*/attempt-*/failure.json')))
         (dst/'manifest.json').write_text(json.dumps(mm,indent=2))

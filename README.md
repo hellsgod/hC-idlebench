@@ -126,3 +126,13 @@ Explore real benchmark results directly in your browser. No download or installa
 | AMD Ryzen 7 8845HS | Zen 4 | Extended | [View report](https://hellsgod.github.io/hC-idlebench/examples/IdeaPad.html) |
 | Intel Core i7-8550U | Kaby Lake-R | Extended | [View report](https://hellsgod.github.io/hC-idlebench/examples/ThinkPad.html) |
 | Intel Core i7-8550U (Arch Linux kernel) | Kaby Lake-R | Quick | [View report](https://hellsgod.github.io/hC-idlebench/examples/Arch.html) |
+
+These illustrate the report format, not universal governor rankings.
+
+## 1.1.0-rc1 diagnostics
+
+A 30-second preflight samples CPU activity before calibration. Interactive runs can retry, continue or abort; non-interactive runs continue with a warning. Median system Busy >= 1% or a process using >= 5% of one logical CPU in four of six samples triggers a diagnostic warning, not a score penalty. These provisional thresholds are hardware-dependent.
+
+NAP settings are read only. The manifest records available power_profile and prewake values; per-measurement nap-before.json and nap-after.json capture configuration, structure, latency and stats. Configuration differences or missing previously recorded values invalidate integrated recommendations. Boundary sampling cannot detect transient changes between snapshots. Older runs remain readable; resume requires the same runner version.
+
+Inhibition cleanup is recorded in inhibition-cleanup.json. Helper exit is not independent proof that the desktop released an inhibitor. Raw process and NAP diagnostics remain private and are excluded from public exports.

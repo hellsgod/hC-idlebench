@@ -25,6 +25,23 @@ def report(root,rows):
     for g in sorted({r['governor'] for r in rows}):
         idle=sorted((r for r in rows if r['governor']==g and r['workload']=='idle' and 'ts_Busy%' in r),key=lambda r:r['round'])
         vals=[r['ts_Busy%'] for r in idle]; lines.append(f'{g}: idle Busy% by round: {vals}')
+        if len(vals)>=3 and statistics.median(vals)>=1: lines.append(f'WARNING: {g}: sustained idle CPU activity (median >= 1%); inspect process samples.')
         if len(vals)>=3 and vals[-1]-vals[0]>=0.3 and vals[-1]>=2*max(vals[0],0.01) and all(b>=a-0.05 for a,b in zip(vals,vals[1:])): lines.append(f'WARNING: {g}: rising idle background activity; inspect process samples.')
     for p in sorted(root.glob('r*/attempt-*/failure.json')): lines.append(f'Failed attempt: {p.relative_to(root)}')
     (root/'diagnostics.txt').write_text('\n'.join(lines)+'\n')
+
+
+def preflight():
+    samples=[sample(5) for _ in range(6)]
+    busy=[s['busy_pct'] for s in samples if s['busy_pct'] is not None]
+    warnings=[]
+    if len(busy)!=6: warnings.append('Preflight CPU sampling incomplete')
+    if busy and statistics.median(busy)>=1: warnings.append('Sustained system CPU activity (median >= 1%)')
+    counts={}
+    for s in samples:
+        for p in s['top_processes']:
+            if p['cpu_pct']>=5:
+                key=(p['pid'],p['comm']);counts[key]=counts.get(key,0)+1
+    for (pid,comm),n in counts.items():
+        if n>=4: warnings.append(f'Sustained process activity: {comm} (PID {pid})')
+    return dict(samples=samples,warnings=warnings)

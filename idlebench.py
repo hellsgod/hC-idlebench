@@ -4,7 +4,7 @@ import math, threading, fcntl, re, argparse, csv, json, os, pathlib, random, sig
 P=pathlib.Path
 SYS=P('/sys/devices/system/cpu/cpuidle'); GOV=SYS/'current_governor'
 BASE=P(__file__).resolve().parent
-VERSION='1.0.0'
+VERSION='1.1.0-rc1'
 
 def read(p): return p.read_text().strip()
 def writegov(g):
@@ -86,7 +86,7 @@ def metadata():
     cpu='\n'.join(l for l in cpu.splitlines() if l.split(':')[0].strip() not in ('cpu MHz','bogomips'))
     paths=list(P('/sys/devices/system/cpu').glob('cpufreq/policy*/scaling_governor'))+list(P('/sys/devices/system/cpu').glob('cpufreq/policy*/energy_performance_preference'))+[P('/sys/firmware/acpi/platform_profile')]
     states=collect(p for p in P('/sys/devices/system/cpu').glob('cpu[0-9]*/cpuidle/state*/*') if p.name in ('name','desc','latency','residency','disable'))
-    nap=collect(p for d in (SYS/'nap',P('/sys/module/nap/parameters')) for p in d.glob('*') if p.is_file() and p.name in ('budget_ppm','power_milli','version','rating'))
+    nap=collect(p for d in (SYS/'nap',P('/sys/module/nap/parameters')) for p in d.glob('*') if p.is_file() and p.name in ('budget_ppm','power_milli','version','rating','power_profile','prewake'))
     return dict(cpu=cpu,power_policy=collect(paths),states=states,nap=nap,system_battery=any(system_supply(d) and collect([d/'type']).get(str(d/'type'))=='Battery' for d in P('/sys/class/power_supply').glob('*')))
 
 def parse_turbostat(path,row):
@@ -221,6 +221,19 @@ def execute(a,c,kinds,gs,root,publish):
     if 'video' in kinds and not P(c['video']).is_file(): raise RuntimeError('Set video to a local file')
     if 'desktop' in kinds and not c['desktop_command']: raise RuntimeError('Set desktop_command')
     if any(k in kinds for k in ('video','desktop')) and not os.environ.get('SUDO_USER'): raise RuntimeError('GUI workloads require sudo from desktop user')
+    from activity import preflight
+    print('Preflight: sampling background activity for 30 seconds...',flush=True)
+    while True:
+        check=preflight()
+        dump(root/'preflight.json',check);publish()
+        if not check['warnings']: break
+        print('WARNING: '+ '; '.join(check['warnings']),flush=True)
+        if not sys.stdin.isatty():
+            print('Non-interactive run: continuing with diagnostic warning.',flush=True);break
+        choice=input('Retry, continue or abort? [r/c/a, default a] ').strip().lower()
+        if choice=='r':continue
+        if choice=='c':break
+        raise SystemExit('Preflight aborted')
     original=read(GOV)
     if 'race-to-idle' in kinds and not a.resume:
         c['race_calibration']=calibrate()
@@ -244,7 +257,7 @@ def execute(a,c,kinds,gs,root,publish):
     def stop(*_): raise KeyboardInterrupt
     signal.signal(signal.SIGTERM,stop)
     from inhibit import inhibit
-    with inhibit(c.get('inhibit',True)) as status:
+    with inhibit(c.get('inhibit',True), cleanup=lambda result: dump(root/'inhibition-cleanup.json',result)) as status:
         dump(root/'inhibition.json',status)
         print('Inhibition:',status,flush=True)
         if status['enabled'] and any(status.get(k)!='acquired' for k in ('display','screen_lock','suspend')):
@@ -281,6 +294,9 @@ def execute(a,c,kinds,gs,root,publish):
                                 print(f'[{progress}/{total}] Round {r+1}: {g} / {name} (attempt {attempt+1}/2)',flush=True)
                                 try: dump(d/'background.json',activity_sample())
                                 except (OSError,ValueError) as e: dump(d/'background.json',{'error':str(e)})
+                                from napdiag import capture, config_changed
+                                nap_before=capture() if 'nap' in gs else {}
+                                if nap_before: dump(d/'nap-before.json',nap_before)
                                 try:
                                     power=[]; stop_sampling=threading.Event()
                                     def sample():
@@ -302,6 +318,9 @@ def execute(a,c,kinds,gs,root,publish):
                                     print('Measurement failed; retrying after warmup.',flush=True)
                                 else: break
                             end=time.monotonic(); elapsed=end-start
+                            nap_after=capture() if 'nap' in gs else {}
+                            if nap_after: dump(d/'nap-after.json',nap_after)
+                            row['nap_config_changed']=int(config_changed(meta['nap'],nap_before,nap_after)) if 'nap' in gs else 0
                             power.append({'monotonic_s':time.monotonic(),**power_sample()})
                             dump(d/'power-samples.json',power); dump(d/'thermal.json',{'before':t0,'after':thermal()}); dump(d/'rapl.json',{'before':e0,'after':rapl()})
                             after=snapshot(); delta={k:after[k]-v for k,v in before.items() if k in after and after[k]>=v};dump(d/'idle-delta.json',delta)
@@ -330,6 +349,7 @@ def execute(a,c,kinds,gs,root,publish):
                                 if discharge:row['battery_discharge_W']=sum(discharge)*3600/elapsed
                             if 'bursts' in row:row['late_bursts_pct']=100*row['late_bursts']/row['bursts']
                             warnings=[]
+                            if row['nap_config_changed']: warnings.append('NAP configuration changed or unreadable')
                             if row['power_source_changed']:warnings.append('AC connection changed')
                             if row['battery_status_changed']:warnings.append('Battery charging status changed')
                             if not e0:warnings.append('Direct RAPL unavailable')

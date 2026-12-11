@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0-rc1
+
+- Read-only NAP configuration and per-measurement diagnostic snapshots.
+- 30-second preflight with retry, continue or abort in interactive runs.
+- Sustained idle activity diagnostics and inhibitor cleanup logging.
+- Preserve Method 3 weights and workloads; configuration changes invalidate comparisons.
+
 ## 1.0.0 — First public release
 
 - Finalize the validated release candidate, including retry progress and corrected overall score charts.

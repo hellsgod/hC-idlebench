@@ -41,7 +41,7 @@ def evaluate(root, extension=None, output=None):
                     samples=json.loads(f.read_text()); states={tuple(sorted((k,v) for k,v in x.items() if k.endswith('/online') and x.get(k.rsplit('/',1)[0]+'/type') in ('Mains','USB','USB_C','USB_PD','Wireless'))) for x in samples}
                     if len(states)==1 and (any(states) or (samples and all(all(k=="monotonic_s" or "/hidpp_battery_" in k for k in x) for x in samples))):changed=False;notes.append('Legacy peripheral power warning rechecked.')
             if i not in range(1,n+1) or g not in gs: issues.append('Unexpected measurement: '+str(key))
-            if changed or r.get('late_bursts_pct',0)>5 or r.get('cyclic_overflow',0):issues.append('Quality warning: '+str(key))
+            if changed or r.get('nap_config_changed') or r.get('late_bursts_pct',0)>5 or r.get('cyclic_overflow',0):issues.append('Quality warning: '+str(key))
             if r.get('battery_status_changed'):notes.append('Battery charging status changed during measurement.')
             if w.startswith('schbench-'):
                 target=int(w.split('-')[1]); busy=r.get('ts_Busy%',-1)
