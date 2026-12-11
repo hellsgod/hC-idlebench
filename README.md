@@ -129,10 +129,12 @@ Explore real benchmark results directly in your browser. No download or installa
 
 These illustrate the report format, not universal governor rankings.
 
-## 1.1.0-rc1 diagnostics
+## 1.1.0 diagnostics
 
 A 30-second preflight samples CPU activity before calibration. Interactive runs can retry, continue or abort; non-interactive runs continue with a warning. Median system Busy >= 1% or a process using >= 5% of one logical CPU in four of six samples triggers a diagnostic warning, not a score penalty. These provisional thresholds are hardware-dependent.
 
 NAP settings are read only. The manifest records available power_profile and prewake values; per-measurement nap-before.json and nap-after.json capture configuration, structure, latency and stats. Configuration differences or missing previously recorded values invalidate integrated recommendations. Boundary sampling cannot detect transient changes between snapshots. Older runs remain readable; resume requires the same runner version.
 
 Inhibition cleanup is recorded in inhibition-cleanup.json. Helper exit is not independent proof that the desktop released an inhibitor. Raw process and NAP diagnostics remain private and are excluded from public exports.
+
+The TUI displays NAP configuration read-only. Missing interfaces are omitted; read failures are marked `[unreadable]` and invalidate comparisons. Run `python3 -m unittest discover -s tests` for configuration regression tests.

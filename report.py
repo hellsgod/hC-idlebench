@@ -59,7 +59,7 @@ def generate(root, output=None):
             value=m.get('nap',{}).get('/sys/devices/system/cpu/nap/'+key,'Not recorded')
             add(tile(key,value))
         checked=[r for r in rows if 'nap_config_changed' in r]
-        add(tile('Configuration consistency','Changed or unreadable' if any(r['nap_config_changed'] for r in checked) else 'Unchanged at sampled boundaries' if checked else 'Not checked'))
+        add(tile('Configuration consistency','Changed or unreadable' if any(r['nap_config_changed'] for r in checked) else 'Unchanged at sampled boundaries' if checked and any('/sys/devices/system/cpu/nap/'+k in m.get('nap',{}) for k in ('power_profile','prewake')) else 'No recorded configuration' if checked else 'Not checked'))
         end()
     section('Governor recommendations','Existing Method 3 evaluation · no forced winner')
     scores={}

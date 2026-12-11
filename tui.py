@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Keyboard-driven setup; no curses activity during measurement."""
 import curses, subprocess, sys, json, time, os
-from idlebench import BASE, SYS, GOV, WORK, EXT_WORK, PROFILE_WORK, PROFILES, read, estimate
+from idlebench import BASE, SYS, GOV, WORK, EXT_WORK, PROFILE_WORK, PROFILES, read, estimate, VERSION
 
-def menu(stdscr,title,items,pos=0):
+def menu(stdscr,title,items,pos=0,info=None):
     pos=max(0,min(pos,len(items)-1))
     while True:
-        stdscr.erase(); h,w=stdscr.getmaxyx(); room=max(1,h-4); top=max(0,pos-room+1)
+        stdscr.erase(); h,w=stdscr.getmaxyx(); room=max(1,h-4-int(bool(info))); top=max(0,pos-room+1)
         def put(y,t,attr=0):
             if y<h-1 and w>2:stdscr.addnstr(y,1,t,w-2,attr)
-        put(0,'hC-idlebench v1.1.0-rc1 | '+title,curses.A_BOLD)
-        for i in range(top,min(len(items),top+room)):put(i-top+2,('> ' if i==pos else '  ')+items[i],curses.A_REVERSE if i==pos else 0)
+        put(0,'hC-idlebench v'+VERSION+' | '+title,curses.A_BOLD)
+        if info:put(1,info)
+        for i in range(top,min(len(items),top+room)):put(i-top+2+int(bool(info)),('> ' if i==pos else '  ')+items[i],curses.A_REVERSE if i==pos else 0)
         put(h-2,'Up/Down | Enter/Space select | Q back');stdscr.refresh();k=stdscr.getch()
         if k in (ord('q'),27):return None
         if k==curses.KEY_UP:pos=(pos-1)%len(items)
@@ -30,6 +31,7 @@ def viewer(stdscr,path):
         if k==curses.KEY_PPAGE:pos=max(0,pos-n)
 
 def setup(stdscr):
+    from napdiag import description
     root=BASE/'results';available=read(SYS/'available_governors').split();cfg=json.loads(read(BASE/'config.json'))
     while True:
         choice=menu(stdscr,'Main menu',['New benchmark','Resume benchmark','View results','System information','Exit'])
@@ -59,13 +61,13 @@ def setup(stdscr):
                     else:menu(stdscr,'Report unavailable',['Back'])
                 continue
             return ['--resume','--output',str(paths[i].parent)]
-        if choice==3:menu(stdscr,'System information',['Driver: '+read(SYS/'current_driver'),'Current: '+read(GOV),'Available: '+', '.join(available),'Back']);continue
+        if choice==3:menu(stdscr,'System information',['Driver: '+read(SYS/'current_driver'),'Current: '+read(GOV),'Available: '+', '.join(available),'Back'],info=description() if 'nap' in available else None);continue
         profile='standard';gs=[g for g in cfg['governors'] if g in available];ws=PROFILE_WORK[profile].copy();runs=3;inhibit=cfg.get('inhibit',True);ref=gs[0] if gs else ''
         j=0
         while True:
             r,i,d,cy,w,re=PROFILES[profile];c=dict(rounds=runs,idle_duration=i,duration=d,cyclic_duration=cy,warmup=w,rest=re)
             labels=['Profile: '+profile,'Governors: '+', '.join(gs),'Workloads: '+str(len(ws)),'Repetitions: '+str(runs),'Reference: '+ref,f'Start ({estimate(c,gs,ws)/60:.1f} min, {len(gs)*len(ws)*runs} measurements)','Inhibition: '+('On' if inhibit else 'Off'),'Back']
-            j=menu(stdscr,'New benchmark',labels,j)
+            j=menu(stdscr,'New benchmark',labels,j,info=description() if 'nap' in gs else None)
             if j is None or j==7:break
             if j==6:inhibit=not inhibit
             if j==0:

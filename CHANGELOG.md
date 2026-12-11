@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0-rc2
+
+- Fix NAP manifest path and share configuration capture with measurement snapshots.
+- Distinguish absent interfaces from read failures; preserve empty snapshots.
+- Display read-only NAP configuration in benchmark setup and system information.
+- Add NAP configuration regression tests.
+- Keep inhibition, workloads and Method 3 unchanged.
+
 ## 1.1.0-rc1
 
 - Read-only NAP configuration and per-measurement diagnostic snapshots.
