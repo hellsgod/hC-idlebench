@@ -145,7 +145,7 @@ GPL-3.0-only; see LICENSE. External benchmark tools are separate projects with t
 
 ## Example reports
 
-Reduced public reports from development and release-candidate runs (download and open locally):
+Explore real benchmark results directly in your browser. No download or installation required.
 
 | Hardware | Architecture | Profile | Report |
 |---|---|---|---|
