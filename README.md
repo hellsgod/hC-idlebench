@@ -76,7 +76,9 @@ Resume requires the same runner version, kernel and saved configuration. Only re
 | Standard | 3 | 180 s | 120 s | 60 s |
 | Extended | 5 | 180 s | 120 s | 60 s |
 
-All three use idle, periodic, random, cyclic-1000, cyclic-5000, schbench-0, schbench-75 and race-to-idle. Warmup/rest are 15/5 seconds. Custom selections and the diagnostic extension profile are available. Estimates exclude some overhead and calibration.
+All three use idle, periodic, random, cyclic-1000, cyclic-5000, schbench-0, schbench-75 and race-to-idle. Before each attempt the system rests for 20 seconds (15 seconds of warmup followed by 5 seconds of rest). Both phases are passive. Custom selections and the diagnostic extension profile are available. Estimates exclude some overhead and calibration.
+
+Cyclictest runs with `--quiet` and saves the final histogram in `workload.txt`. An empty or missing histogram triggers the same retry as a failed workload.
 
 ## Preparing your system
 
@@ -111,6 +113,14 @@ Scores use medians, paired repetitions and tolerance bands. Differences within t
 
 Raw per-measurement data, summary.txt, summary-full.txt, recommendation.txt, diagnostics.txt and results.csv remain available. Failed workload attempts are archived separately and retried once. The background monitor samples process activity outside the measurement window and provides diagnostics for sustained background activity.
 
+When started through sudo, hC-idlebench copies new and changed files to the output directory after each measurement and makes a full copy on exit. Let the runner finish before archiving the results.
+
+### Measurement timing
+
+Use `ts_duration_s` for the interval reported by turbostat. The runner records how long the command took in `elapsed_s`. Their difference, `wrapper_delta_s`, includes startup and shutdown outside the turbostat interval. It cannot tell you how much CPU time the benchmark itself consumed. CPUIdle snapshots bracket the command, with thermal scans and file writes outside those snapshots.
+
+The runner checks system power supplies at both boundaries. If it finds a relevant supply at the start, it also samples the detected paths every 15 seconds by default (`power_sampling_enabled=1`). Otherwise it skips the sampling thread. A transient connection between checks can go unnoticed. Battery discharge uses the time between boundary samples (`power_window_s`).
+
 ### NAP diagnostics and measurement quality
 
 Per-measurement `nap-before.json` and `nap-after.json` snapshots capture available configuration values and diagnostic data from `structure`, `latency` and `stats`. The HTML report includes NAP diagnostics. Configuration changes, unreadable settings or disappearance of previously recorded settings invalidate integrated recommendations. Changes in learned latency and statistics are diagnostic, not score penalties. Boundary sampling cannot detect transient configuration changes between snapshots.
@@ -123,7 +133,7 @@ Inhibitor cleanup is recorded in `inhibition-cleanup.json`, including helper ter
 python3 export_results.py results/quick public-results.tar.gz
 ```
 
-The reduced export excludes raw logs, command lines, process snapshots, raw NAP diagnostics and sysfs paths. It retains CPU model, kernel release and selected measurements. It retains selected diagnostic counters, known quality warnings and the number of failed attempts, but not their raw logs. Unknown warning text is omitted. Inspect it before sharing; CPU model and custom kernel names may still identify a system. It is not a complete backup and cannot be resumed. Generate public HTML from the extracted export, not from the original results. Raw results and HTML reports may contain identifying system information.
+The reduced export excludes raw logs, command lines, process snapshots, raw NAP diagnostics and most sysfs paths. It retains CPU model, kernel release, selected measurements and available NAP settings with their two fixed sysfs keys. It retains selected diagnostic counters, known quality warnings and the number of failed attempts, but not their raw logs. Unknown warning text is omitted. Inspect it before sharing; CPU model and custom kernel names may still identify a system. It is not a complete backup and cannot be resumed. Generate public HTML from the extracted export, not from the original results. Raw results and HTML reports may contain identifying system information.
 
 ## Tested hardware and limitations
 

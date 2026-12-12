@@ -4,7 +4,7 @@ import math, threading, fcntl, re, argparse, csv, json, os, pathlib, random, sig
 P=pathlib.Path
 SYS=P('/sys/devices/system/cpu/cpuidle'); GOV=SYS/'current_governor'
 BASE=P(__file__).resolve().parent
-VERSION='1.1.0'
+VERSION='1.2.0-rc1'
 
 def read(p): return p.read_text().strip()
 def writegov(g):
@@ -24,14 +24,6 @@ def system_supply(d):
         scope=read(d/"scope") if (d/"scope").exists() else "Unknown"
         return scope!="Device" and (kind=="Battery" and (scope=="System" or d.name.startswith("BAT")) or kind in ("Mains","USB","USB_C","USB_PD","Wireless"))
     except OSError: return False
-
-def battery():
-    out={}
-    for p in P('/sys/class/power_supply').glob('*/energy_now'):
-        try:
-            if system_supply(p.parent): out[str(p)]=int(read(p))
-        except (OSError,ValueError): pass
-    return out
 
 def dump(p,obj):
     tmp=p.with_suffix('.tmp'); tmp.write_text(json.dumps(obj,indent=2,allow_nan=False)+'\n'); tmp.replace(p)
@@ -71,8 +63,77 @@ def collect(paths):
         except OSError: pass
     return out
 
-def power_sample():
-    return collect(p for d in P('/sys/class/power_supply').glob('*') if system_supply(d) for p in (d/k for k in ('type','status','online','energy_now','power_now','current_now','voltage_now')))
+def supply_paths():
+    return tuple(d / key for d in P('/sys/class/power_supply').glob('*') if system_supply(d)
+                 for key in ('type','status','online','energy_now','power_now','current_now','voltage_now')
+                 if (d / key).is_file())
+
+
+def read_power(paths):
+    return {'monotonic_s': time.monotonic(), **collect(paths)}
+
+
+def measure(cmd, directory, interval, row):
+    # Keep file writes and slow sensor scans outside the CPUIdle snapshots.
+    t0 = thermal()
+    paths = supply_paths()
+    power = [read_power(paths)]
+    stop = threading.Event()
+
+    def sample():
+        while not stop.wait(interval):
+            power.append(read_power(paths))
+
+    sampler = threading.Thread(target=sample, daemon=True) if paths else None
+    e0 = rapl()
+    before = snapshot()
+    if sampler:
+        sampler.start()
+    try:
+        start = time.monotonic()
+        command(['turbostat','--quiet','--Summary','--out',str(directory/'turbostat.txt'),'--'] + cmd,
+                directory/'workload.txt')
+        end = time.monotonic()
+    finally:
+        stop.set()
+        if sampler:
+            sampler.join()
+    after = snapshot()
+    e1 = rapl()
+    power.append(read_power(supply_paths()))
+    t1 = thermal()
+    row['power_sampling_enabled'] = int(sampler is not None)
+    row['elapsed_s'] = end - start
+    row['power_window_s'] = power[-1]['monotonic_s'] - power[0]['monotonic_s']
+    return before, after, power, t0, t1, e0, e1
+
+
+def parse_cyclic(log, row):
+    hist = []
+    overflow = 0
+    for line in log.splitlines():
+        parts = line.split()
+        if len(parts)>1 and all(x.isdigit() for x in parts):
+            hist.append((int(parts[0]),sum(map(int,parts[1:]))))
+        if line.startswith('# Max Latencies:'):
+            row['cyclic_max_us'] = max(map(int,re.findall(r'\d+',line)))
+        if line.startswith('# Histogram Overflows:'):
+            overflow = sum(map(int,re.findall(r'\d+',line)))
+    total = sum(n for _,n in hist) + overflow
+    if not total:
+        raise ValueError('Missing or empty cyclictest histogram')
+    row['cyclic_samples'] = total
+    row['cyclic_overflow'] = overflow
+    if overflow:
+        row['warnings'] = '; '.join(filter(None,[row.get('warnings'),f'Cyclictest histogram overflow: {overflow}']))
+    for q in (50,95,99,99.9):
+        acc = 0
+        for latency,n in hist:
+            acc += n
+            if acc >= total*q/100:
+                row[f'cyclic_p{q}_us'] = latency
+                break
+
 
 def thermal():
     return collect(p for pattern in ('thermal_zone*/temp','thermal_zone*/type') for p in P('/sys/class/thermal').glob(pattern)) | collect(p for pattern in ('hwmon*/temp*_input','hwmon*/temp*_label','hwmon*/name') for p in P('/sys/class/hwmon').glob(pattern))
@@ -278,11 +339,11 @@ def execute(a,c,kinds,gs,root,publish):
                             writegov(g)
                             progress = r*len(gs)*len(kinds)+order.index(g)*len(kinds)+kinds.index(selected)+1
                             total = c['rounds']*len(gs)*len(kinds)
-                            duration=duration_for(c,name); row={'round':r+1,'governor':g,'workload':name}
+                            duration=duration_for(c,name)
                             if kind=='idle': cmd=['sleep',str(duration)]
                             elif kind in ('periodic','random'):cmd=[sys.executable,__file__,'worker',kind,str(duration),str(r),str(c['burst_hashes'])]
                             elif kind in EXT_WORK:cmd=[sys.executable,str(BASE/'extension.py'),kind,str(duration),json.dumps(c.get('race_calibration',[])),json.dumps(c.get('schbench_calibration'))]
-                            elif kind=='cyclic':cmd=['cyclictest','--mlockall','--smp','--priority=80','--interval='+str(interval),'--distance=0','--default-system','--histogram=10000','-D',str(c['cyclic_duration'])]
+                            elif kind=='cyclic':cmd=['cyclictest','--quiet','--mlockall','--smp','--priority=80','--interval='+str(interval),'--distance=0','--default-system','--histogram=10000','-D',str(c['cyclic_duration'])]
                             elif kind=='hackbench':cmd=['hackbench','-s','512','-l',str(c.get('hackbench_loops',2000)),'-g','15','-f','25','-P']
                             elif kind in ('video','desktop'):
                                 user=os.environ['SUDO_USER']; uid=os.stat('/run/user/'+str(os.environ['SUDO_UID'])).st_uid
@@ -292,6 +353,7 @@ def execute(a,c,kinds,gs,root,publish):
                             else:raise RuntimeError('Unknown workload '+kind)
                             from activity import sample as activity_sample
                             for attempt in range(2):
+                                row={'round':r+1,'governor':g,'workload':name}
                                 time.sleep(c['warmup']);time.sleep(c['rest'])
                                 print(f'[{progress}/{total}] Round {r+1}: {g} / {name} (attempt {attempt+1}/2)',flush=True)
                                 try: dump(d/'background.json',activity_sample())
@@ -300,32 +362,27 @@ def execute(a,c,kinds,gs,root,publish):
                                 nap_before=capture() if 'nap' in gs else {}
                                 if 'nap' in gs: dump(d/'nap-before.json',nap_before)
                                 try:
-                                    power=[]; stop_sampling=threading.Event()
-                                    def sample():
-                                        while not stop_sampling.is_set():
-                                            power.append({'monotonic_s':time.monotonic(),**power_sample()})
-                                            stop_sampling.wait(c['battery_sample_s'])
-                                    before=snapshot(); bat=battery(); t0=thermal(); e0=rapl(); start=time.monotonic(); sampler=threading.Thread(target=sample,daemon=True); sampler.start()
-                                    try: command(['turbostat','--quiet','--Summary','--out',str(d/'turbostat.txt'),'--']+cmd,d/'workload.txt')
-                                    finally: stop_sampling.set(); sampler.join()
-                                except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+                                    before,after,power,t0,t1,e0,e1 = measure(cmd,d,c['battery_sample_s'],row)
+                                    if kind == 'cyclic':
+                                        parse_cyclic(read(d/'workload.txt'),row)
+                                except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as e:
                                     idx=1
                                     while (d/f'attempt-{idx:03d}').exists(): idx+=1
                                     failed=d/f'attempt-{idx:03d}';failed.mkdir()
                                     for filename in ('workload.txt','stderr.txt','turbostat.txt','background.json','nap-before.json'):
                                         if (d/filename).exists(): shutil.move(d/filename,failed/filename)
-                                    dump(failed/'failure.json',{'error':str(e),'returncode':getattr(e,'returncode',None),'command':e.cmd})
+                                    dump(failed/'failure.json',{'error':str(e),'returncode':getattr(e,'returncode',None),'command':getattr(e,'cmd',cmd)})
                                     publish()
                                     if attempt: raise SystemExit('Measurement failed twice. Resume using sudo ./idlebench.py --resume --output '+str(a.output)) from e
                                     print('Measurement failed; retrying after warmup.',flush=True)
                                 else: break
-                            end=time.monotonic(); elapsed=end-start
                             nap_after=capture() if 'nap' in gs else {}
                             if 'nap' in gs: dump(d/'nap-after.json',nap_after)
                             row['nap_config_changed']=int(config_changed(meta['nap'],nap_before,nap_after)) if 'nap' in gs else 0
-                            power.append({'monotonic_s':time.monotonic(),**power_sample()})
-                            dump(d/'power-samples.json',power); dump(d/'thermal.json',{'before':t0,'after':thermal()}); dump(d/'rapl.json',{'before':e0,'after':rapl()})
-                            after=snapshot(); delta={k:after[k]-v for k,v in before.items() if k in after and after[k]>=v};dump(d/'idle-delta.json',delta)
+                            dump(d/'power-samples.json',power)
+                            dump(d/'thermal.json',{'before':t0,'after':t1})
+                            dump(d/'rapl.json',{'before':e0,'after':e1})
+                            delta={k:after[k]-v for k,v in before.items() if k in after and after[k]>=v};dump(d/'idle-delta.json',delta)
                             for key in ('usage','above','below','rejected','time'): row['idle_'+key]=sum(v for k,v in delta.items() if k.endswith('/'+key))
                             parse_turbostat(d/'turbostat.txt',row)
                             if row['idle_usage']:
@@ -334,11 +391,15 @@ def execute(a,c,kinds,gs,root,publish):
                             if kind in ('periodic','random') or kind in EXT_WORK:
                                 w=json.loads(read(d/'workload.txt').splitlines()[-1]); row.update(w)
                                 if 'Pkg_energy_J' in row and w['hash_operations'] and not kind.startswith('schbench'): row['Pkg_J_per_million_hashes']=row['Pkg_energy_J']*1e6/w['hash_operations']
-                            row['elapsed_s']=elapsed
-                            for k,v in battery().items():
-                                if k in bat:row['battery_'+P(k).parent.name+'_delta_Wh']=(bat[k]-v)/1e6
+                            elapsed=row['elapsed_s']
+                            if 'ts_duration_s' in row:
+                                row['wrapper_delta_s']=elapsed-row['ts_duration_s']
+                            for k,v in power[-1].items():
+                                if k.endswith('/energy_now') and k in power[0]:
+                                    try: row['battery_'+P(k).parent.name+'_delta_Wh']=(int(power[0][k])-int(v))/1e6
+                                    except ValueError: pass
                             discharge=[v for k,v in row.items() if k.startswith('battery_') and k.endswith('_delta_Wh')]
-                            samples=[x for x in power if start<=x['monotonic_s']<=end]
+                            samples=power[:-1] if row['power_sampling_enabled'] else []
                             states={tuple(sorted((k,v) for k,v in x.items() if k.endswith('/online'))) for x in power}
                             row['power_source_changed']=int(len(states)>1)
                             row['battery_status_changed']=int(len({tuple(sorted((k,v) for k,v in x.items() if k.endswith('/status'))) for x in power})>1)
@@ -348,7 +409,7 @@ def execute(a,c,kinds,gs,root,publish):
                             if elapsed>=60 and not on_ac and not row['power_source_changed'] and not row['battery_status_changed'] and samples and all(any(k.endswith('/status') and v=='Discharging' for k,v in x.items()) for x in samples):
                                 watts=[sum(int(v) for k,v in x.items() if k.endswith('/power_now'))/1e6 for x in samples if any(k.endswith('/power_now') for k in x)]
                                 if len(watts)>=3:row['battery_power_now_W']=statistics.mean(watts)
-                                if discharge:row['battery_discharge_W']=sum(discharge)*3600/elapsed
+                                if discharge:row['battery_discharge_W']=sum(discharge)*3600/row['power_window_s']
                             if 'bursts' in row:row['late_bursts_pct']=100*row['late_bursts']/row['bursts']
                             warnings=[]
                             if row['nap_config_changed']: warnings.append('NAP configuration changed or unreadable')
@@ -363,22 +424,7 @@ def execute(a,c,kinds,gs,root,publish):
                                 if not c['schbench_calibration']['target_met']: warnings.append('Schbench calibration outside target')
                                 if not row.get('schbench_percentiles_parsed'): warnings.append('Schbench percentile parsing incomplete')
                                 if 'schbench_average_rps' not in row: warnings.append('Schbench average RPS unavailable')
-                            row['warnings']='; '.join(warnings)
-                            if kind=='cyclic':
-                                log=read(d/'workload.txt'); hist=[]; overflow=0
-                                for line in log.splitlines():
-                                    parts=line.split()
-                                    if len(parts)>1 and all(x.isdigit() for x in parts): hist.append((int(parts[0]),sum(map(int,parts[1:]))))
-                                    if line.startswith('# Max Latencies:'): row['cyclic_max_us']=max(map(int,re.findall(r'\d+',line)))
-                                    if line.startswith('# Histogram Overflows:'): overflow=sum(map(int,re.findall(r'\d+',line)))
-                                total=sum(n for _,n in hist)+overflow
-                                row['cyclic_overflow']=overflow
-                                if overflow:row['warnings']='; '.join(filter(None,[row['warnings'],f'Cyclictest histogram overflow: {overflow}']))
-                                for q in (50,95,99,99.9):
-                                    acc=0
-                                    for latency,n in hist:
-                                        acc+=n
-                                        if acc>=total*q/100 and total: row[f'cyclic_p{q}_us']=latency;break
+                            row['warnings']='; '.join(filter(None,[*warnings,row.get('warnings')]))
                             if kind=='hackbench':
                                 for l in read(d/'workload.txt').splitlines():
                                     if l.startswith('Time:'):row['hackbench_s']=float(l.split()[1])

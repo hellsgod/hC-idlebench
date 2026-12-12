@@ -1,6 +1,45 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Keep privileged writes in private staging; publish using caller privileges."""
-import os, pathlib, tempfile, subprocess, sys, contextlib, tarfile, shutil
+import os, pathlib, tempfile, subprocess, sys, contextlib, tarfile
+
+def inventory(stage):
+    files = {}
+    for path in stage.rglob('*'):
+        if path.is_file():
+            st = path.stat()
+            files[path.relative_to(stage)] = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    return files
+
+
+def publisher(stage, destination, user, resume):
+    previous = inventory(stage) if resume else {}
+
+    def publish(full=False):
+        nonlocal previous
+        current = inventory(stage)
+        changed = [name for name, stamp in current.items()
+                   if full or previous.get(name) != stamp]
+        if not changed:
+            return
+        # NUL-delimited relative names also handle spaces, newlines and leading dashes.
+        # Transfer completion markers last. Only advance the checkpoint on success.
+        changed.sort(key=lambda name: name.name == 'result.json')
+        with tempfile.TemporaryFile() as listing:
+            for name in changed:
+                listing.write(os.fsencode(name) + b'\0')
+            listing.seek(0)
+            args = ['tar', '-C', str(stage), '-cf', '-', '--no-recursion', '--null', '-T', '-']
+            with subprocess.Popen(args, stdin=listing, stdout=subprocess.PIPE) as proc:
+                try:
+                    user(['tar', '--no-same-owner', '--no-same-permissions',
+                          '-C', str(destination), '-xf', '-'], stdin=proc.stdout)
+                finally:
+                    proc.stdout.close()
+                if proc.wait():
+                    raise RuntimeError('Result publication failed')
+        previous = current
+    return publish
+
 
 @contextlib.contextmanager
 def output_workspace(destination, resume):
@@ -32,11 +71,6 @@ def output_workspace(destination, resume):
                     t.extract(m,stage,filter='data')
             archive.unlink()
             stage.chmod(0o700)
-        def publish():
-            # Archive is generated from private staging, extracted as the user.
-            p=subprocess.Popen(['tar','-C',str(stage),'-cf','-','.'],stdout=subprocess.PIPE)
-            try: user(['tar','--no-same-owner','--no-same-permissions','-C',str(destination),'-xf','-'],stdin=p.stdout)
-            finally: p.stdout.close(); rc=p.wait()
-            if rc: raise RuntimeError('Result publication failed')
+        publish = publisher(stage, destination, user, resume)
         try: yield stage,publish
-        finally: publish()
+        finally: publish(full=True)

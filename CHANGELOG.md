@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0-rc1
+
+- Run cyclictest in quiet mode and retry a missing or empty histogram once.
+- Publish changed files between measurements and make a full copy on exit under sudo.
+- Skip the sampling thread when no system supply is detected. Refresh paths at measurement boundaries.
+- Move sensor scans and diagnostic writes outside CPUIdle snapshots. Record wrapper and battery sample intervals.
+- Keep Method 3, workload order, durations and passive warmup unchanged. Resume older runs with their original runner.
+
 ## 1.1.0 — Stable release
 
 - Finalize rc2 after a successful 24-measurement Quick run on AMD Zen 4 with MENU, TEO and NAP.
