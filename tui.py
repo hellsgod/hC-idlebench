@@ -44,19 +44,26 @@ def setup(stdscr):
             if choice==2:
                 folder=paths[i].parent
                 from recommend import evaluate
-                if not (folder/'recommendation.txt').exists() and os.geteuid()!=0: evaluate(folder)
-                opts=['View graphical report','recommendation.txt','summary.txt','summary-full.txt']
-                j=menu(stdscr,'View report',opts)
+                selected=menu(stdscr,'Scoring method',['Method 4','Method 3 (historical)'])
+                if selected is None:continue
+                method=(4,3)[selected]
+                opts=['View graphical report',f'recommendation-method{method}.txt','summary.txt','summary-full.txt']
+                j=menu(stdscr,f'View report · Method {method}',opts)
                 if j==0:
                     if os.geteuid()==0:
                         menu(stdscr,'Open report as desktop user (not root)',['Back'])
                     else:
                         try:
                             from report import generate
-                            path=generate(folder)
+                            path=generate(folder,folder/f'report-method{method}.html',method)
                             subprocess.Popen(['xdg-open',path.resolve().as_uri()],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
                         except Exception as e:menu(stdscr,'Report error: '+str(e),['Back'])
                 elif j is not None:
+                    if j==1 and os.geteuid()!=0:
+                        try:evaluate(folder,output=folder/opts[j],method=method)
+                        except Exception as e:
+                            menu(stdscr,'Report error: '+str(e),['Back'])
+                            continue
                     if (folder/opts[j]).exists():viewer(stdscr,folder/opts[j])
                     else:menu(stdscr,'Report unavailable',['Back'])
                 continue

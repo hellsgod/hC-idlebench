@@ -3,18 +3,19 @@
 """Offline HTML report. Uses the existing recommendation engine unchanged."""
 import argparse, html, json, math, re, statistics, tempfile, os
 from pathlib import Path
+from scoring import DEFAULT_METHOD, method_arg
 from recommend import evaluate, load, PROFILES
 
 def esc(x): return html.escape(str(x), quote=True)
 def finite(x): return isinstance(x,(int,float)) and math.isfinite(x)
 COLORS=['#5684b8','#c18a32','#388d79','#9365b8','#bd6571']
 CSS="""*{box-sizing:border-box} :root{color-scheme:light dark;--bg:#f5f7fa;--panel:#fff;--ink:#202b38;--muted:#526273;--border:#dce2e9} @media(prefers-color-scheme:dark){:root{--bg:#15191f;--panel:#20262e;--ink:#e6edf5;--muted:#aab8c8;--border:#3c4653}} body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif} main{max-width:1050px;margin:auto;padding:28px 18px} header,section,details{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:20px;margin:0 0 18px} h1,h2,h3{line-height:1.2;margin:0 0 12px} h1{font-size:32px} h2{font-size:22px} h3{font-size:16px} p{margin:8px 0} .muted,small{color:var(--muted)} .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px} .tile{border:1px solid var(--border);border-radius:8px;padding:12px;min-width:0;overflow-wrap:anywhere} .barrow{display:grid;grid-template-columns:75px 1fr 100px;gap:8px;align-items:center;margin:5px 0} .track{background:var(--bg);height:17px;border-radius:4px;overflow:hidden} .fill{height:100%;border-radius:4px} .num{text-align:right;font-variant-numeric:tabular-nums} .metric{margin:15px 0;break-inside:avoid} .legend{display:flex;gap:15px;flex-wrap:wrap} .dot{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px} svg{width:100%;height:auto;color:var(--muted)} pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace} summary{cursor:pointer;font-weight:600} .warn{border-left:4px solid #c18a32;padding-left:12px} table{border-collapse:collapse;width:100%;font-size:13px} td,th{padding:6px;border-bottom:1px solid var(--border);text-align:left} .scroll{overflow-x:auto} @media print{:root{color-scheme:light;--bg:#fff;--panel:#fff;--ink:#111;--muted:#444;--border:#ccc} main{padding:0} section{break-inside:auto} .tile,.metric{break-inside:avoid} *{print-color-adjust:exact}} @media(max-width:480px){.barrow{grid-template-columns:55px 1fr 78px} main{padding:10px} section,header,details{padding:12px}}"""
-def generate(root, output=None):
+def generate(root, output=None, method=DEFAULT_METHOD):
     root=Path(root); m,rows=load(root); cfg=m['config']; gs=m['governors']; n=cfg['rounds']
     colors={g:dict(menu=COLORS[0],teo=COLORS[1],nap=COLORS[2]).get(g,COLORS[3+i%2]) for i,g in enumerate(gs)}
     # Recompute with the same engine into a private temporary file; never overwrite historical TXT.
     with tempfile.TemporaryDirectory() as tmp:
-        rec=evaluate(root,output=Path(tmp)/'recommendation.txt').read_text()
+        rec=evaluate(root,method=method,output=Path(tmp)/'recommendation.txt').read_text()
     lines=rec.splitlines(); out=[]
     def add(s): out.append(s)
     def section(title,subtitle=''):
@@ -61,13 +62,13 @@ def generate(root, output=None):
         checked=[r for r in rows if 'nap_config_changed' in r]
         add(tile('Configuration consistency','Changed or unreadable' if any(r['nap_config_changed'] for r in checked) else 'Unchanged at sampled boundaries' if checked and any('/sys/devices/system/cpu/nap/'+k in m.get('nap',{}) for k in ('power_profile','prewake')) else 'No recorded configuration' if checked else 'Not checked'))
         end()
-    section('Governor recommendations','Existing Method 3 evaluation · no forced winner')
+    section('Governor recommendations',f'Method {method} · ' + ('Wakeup floor 2 µs · Request floor 10 µs · 5% relative tolerance · Paired gap MAD from three rounds' if method == 4 else 'Historical scoring · 10 µs latency floor · 5% relative tolerance'))
     scores={}
     for name in PROFILES:
         ix=next((i for i,l in enumerate(lines) if l.startswith(name+': ')),None)
         if ix is None:continue
         scores[name]={g:float(v) for g,v in re.findall(r'([^ ,]+) ([0-9]+\.[0-9]+)',lines[ix].split(': ',1)[1])}
-        status=[l for l in lines[ix+1:] if l.startswith(('Preliminary only:','Comparable or uncertain alternatives:','Recommended under tested conditions:','Preliminary leader:','Round scores:'))]
+        status=[l for l in lines[ix+1:] if l.startswith(('Preliminary only:','Comparable or uncertain alternatives:','Recommended under tested conditions:','Preliminary leader:','Paired gaps (points)','Round scores:'))]
         status=status[:next((i+1 for i,l in enumerate(status) if l.startswith('Round scores:')),len(status))]
         add('<div class="tile"><h3>'+esc(name)+'</h3>'+''.join('<p>'+esc(l)+'</p>' for l in status if not l.startswith('Round scores:'))+'</div>')
     if not scores:
@@ -141,7 +142,7 @@ def generate(root, output=None):
     for name in ('summary.txt','summary-full.txt'):
         f=root/name
         if f.exists():add('<details><summary>'+esc(name)+'</summary><pre>'+esc(f.read_text())+'</pre></details>')
-    add('<p class="muted">CPU package energy is not total system energy or battery life. C-state counters are diagnostic, not scored. Report generated by hC-idlebench v1.2.0-rc1.</p>')
+    add('<p class="muted">CPU package energy is not total system energy or battery life. C-state counters are diagnostic, not scored. Report generated by hC-idlebench v1.2.0-rc2.</p>')
     dest=Path(output) if output else root/'report.html'
     document='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>hC-idlebench report</title><style>'+CSS+'</style></head><body><main>'+''.join(out)+'</main></body></html>'
     with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=dest.parent,delete=False) as f:
@@ -151,4 +152,6 @@ def generate(root, output=None):
     return dest
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('directory');p.add_argument('--output');a=p.parse_args();print(generate(a.directory,a.output))
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('directory');p.add_argument('--output');method_arg(p)
+    a=p.parse_args()
+    print(generate(a.directory,a.output or Path(a.directory)/f'report-method{a.method}.html',a.method))

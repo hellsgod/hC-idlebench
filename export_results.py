@@ -3,6 +3,7 @@
 import argparse,json,tarfile,tempfile,math,re
 from pathlib import Path
 from recommend import evaluate
+from scoring import DEFAULT_METHOD, method_arg
 from characteristics import battery_context
 
 TOKEN=re.compile(r'[A-Za-z0-9_.+%-]{1,128}')
@@ -15,7 +16,7 @@ def token(v):
     return v
 
 def number(v): return type(v) in (int,float,bool) and math.isfinite(v)
-def export(src,archive):
+def export(src,archive,method=DEFAULT_METHOD):
     src=Path(src)
     with tempfile.TemporaryDirectory() as t:
         dst=Path(t)/'idlebench-results';dst.mkdir()
@@ -30,6 +31,7 @@ def export(src,archive):
             if sep and k in ('model name','vendor_id','cpu family','model','stepping') and CPU.fullmatch(v) and k not in [x.split(':')[0].strip() for x in cpu]:cpu.append(f'{k}: {v}')
         mm['nap']={k:v for k,v in m.get('nap',{}).items() if k in ('/sys/devices/system/cpu/nap/power_profile','/sys/devices/system/cpu/nap/prewake') and isinstance(v,str) and TOKEN.fullmatch(v)}
         mm['cpu']='\n'.join(cpu);mm['public_export']=True
+        mm['scoring_method']=method
         mm['archived_failed_attempts']=len(list(src.glob('r*/attempt-*/failure.json')))
         (dst/'manifest.json').write_text(json.dumps(mm,indent=2))
         for f in src.glob('r*/result.json'):
@@ -45,9 +47,9 @@ def export(src,archive):
                 elif msg:warnings.append('Other warning (details omitted)')
             out['warnings']='; '.join(warnings)
             (d/'result.json').write_text(json.dumps(out,indent=2,allow_nan=False))
-        evaluate(dst)
+        evaluate(dst,method=method)
         with tarfile.open(archive,'w:gz') as z:z.add(dst,arcname=dst.name)
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('directory');p.add_argument('archive');a=p.parse_args();export(a.directory,a.archive)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('directory');p.add_argument('archive');method_arg(p);a=p.parse_args();export(a.directory,a.archive,a.method)
 if __name__=='__main__':main()

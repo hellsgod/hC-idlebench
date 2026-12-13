@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0-rc2
+
+- Use Method 4 for new runs with a 2 µs wakeup tolerance floor and a 10 µs request floor.
+- Use paired score variation to qualify recommendations from three rounds onwards.
+- Share tolerance rules between scoring and governor descriptions.
+- Keep Method 3 available in the TUI, CLI reports, text recommendations and public exports.
+- Label HTML reports and write separate files for offline comparisons.
+- Keep workloads, timing, quality checks and category weights unchanged. Resume RC1 runs with RC1.
+
 ## 1.2.0-rc1
 
 - Run cyclictest in quiet mode and retry a missing or empty histogram once.

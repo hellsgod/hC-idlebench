@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Method 3: conservative, profile-specific comparison; no forced winner."""
+"""Compare governors with Method 4 or historical Method 3."""
 import json, statistics as st, math, argparse
 from pathlib import Path
+from scoring import DEFAULT_METHOD, METHODS, tolerance, paired_margin, method_arg
 from characteristics import battery_context, describe
 PROFILES={'Efficiency':(35,35,10,10,10),'Balanced':(25,25,20,20,10),'Responsive':(10,15,30,35,10)}
 NAMES=['Idle efficiency','Mixed efficiency','Wakeup latency','Responsiveness under load','Throughput']
@@ -10,7 +11,8 @@ CORE=['idle','periodic','random',*CY,'schbench-0','schbench-75','race-to-idle']
 SETS={p:CORE.copy() for p in ('quick','standard','extended')}
 def load(root):
     return json.loads((root/'manifest.json').read_text()),[json.loads(p.read_text()) for p in root.glob('r*/result.json')]
-def evaluate(root, extension=None, output=None):
+def evaluate(root, extension=None, output=None, method=DEFAULT_METHOD):
+    if method not in METHODS: raise ValueError("Unknown scoring method")
     root=Path(root); m,rows=load(root); sources=[(root,m,rows)]; issues=[]; notes=[]
     if extension:
         e=Path(extension); em,er=load(e); sources.append((e,em,er))
@@ -20,8 +22,12 @@ def evaluate(root, extension=None, output=None):
         if em['config'].get('profile')!='extension': issues.append('Second source must be extension profile')
         rows=rows+er
     gs=m['governors']; n=m['config']['rounds']; profile=m['config'].get('profile','standard'); required=SETS.get(profile,[])
-    lines=['hC-idlebench — Governor recommendation (method 3)',f'Profile: {profile}; repetitions: {n}; measurements: {len(rows)}','Kernel: '+m['kernel'],'Governors: '+', '.join(gs),'Package energy is not whole-system energy.']
-    if extension: lines+=['Combined historical runs: separate sessions; round pairing only within each workload.','Method 3 uses the reduced eight-workload subset; other measurements are diagnostic.']
+    lines=[f'hC-idlebench — Governor recommendation (method {method})',f'Profile: {profile}; repetitions: {n}; measurements: {len(rows)}','Kernel: '+m['kernel'],'Governors: '+', '.join(gs),'Package energy is not whole-system energy.']
+    if method == 4:
+        lines.append('Wakeup tolerance is the larger of 2 us and 5%. Request tolerance uses 10 us and 5%.')
+        if n >= 3:
+            lines.append('The lead must exceed 2 points in every round and 2 plus the paired gap MAD overall.')
+    if extension: lines+=['Combined historical runs: separate sessions; round pairing only within each workload.',f'Method {method} uses the reduced eight-workload subset; other measurements are diagnostic.']
     dest=Path(output) if output else root/'recommendation.txt'
     def emit(extra):
         dest.write_text('\n'.join(lines+extra)+'\n');return dest
@@ -63,7 +69,7 @@ def evaluate(root, extension=None, output=None):
                     else:data[g,w,k]=vals
     if issues:return emit(['Inconclusive — complete comparable data required.']+sorted(set(issues))+sorted(set(notes)))
     def points(vals,k,d):
-        b=(max if d==1 else min)(vals.values());tol=max(.05*b,10) if k.endswith('_us') else max(.02*b,.02 if k=='ts_PkgWatt' else 0)
+        b=(max if d==1 else min)(vals.values());tol=tolerance(k,b,method)
         return {g:100 if d*(b-v)<=tol else (100*v/(b-tol) if d==1 else 100*(b+tol)/v) for g,v in vals.items()}
     def score(round_idx=None):
         out={g:[] for g in gs}
@@ -86,13 +92,28 @@ def evaluate(root, extension=None, output=None):
     for name,weights in PROFILES.items():
         total=lambda x:sum(a*b for a,b in zip(x,weights))/100
         s={g:total(scores[g]) for g in gs}; order=sorted(gs,key=lambda g:-s[g]);best=order[0]
-        alternatives=[g for g in order if s[best]-s[g]<=2 or any(total(r[best])-total(r[g])<=2 for r in rounds)]
+        alternatives = [best]
+        details = []
+        for g in order[1:]:
+            gaps = [total(r[best]) - total(r[g]) for r in rounds]
+            margin = paired_margin(gaps, method)
+            lead = s[best] - s[g]
+            if lead <= margin or min(gaps) <= 2:
+                alternatives.append(g)
+            if method == 4 and n >= 3:
+                details.append(f'{best} vs {g} · lead {lead:.2f}, MAD {margin-2:.2f}, '
+                               f'required lead > {margin:.2f}, smallest round gap {min(gaps):.2f}')
         lines+=['',name+': '+', '.join(f'{g} {s[g]:.2f}' for g in order)]
         if n<3:lines.append('Preliminary only: fewer than three repetitions.')
         if len(alternatives)>1:lines.append('Comparable or uncertain alternatives: '+', '.join(alternatives)+'. Keep current governor if among these.')
         else:lines.append(('Preliminary leader: ' if n<3 else 'Recommended under tested conditions: ')+best)
+        if details:
+            lines.append('Paired gaps (points) · ' + ' | '.join(details))
         lines.append('Round scores: '+'; '.join(g+' '+', '.join(f'{total(r[g]):.2f}' for r in rounds) for g in order))
-    lines+=describe(gs,data,groups,n,battery_context(sources))
+    lines+=describe(gs,data,groups,n,battery_context(sources),method)
     return emit(['','Heuristic scores, not statistical confidence. Equal weight per metric family within categories.','Request score capped by background throughput score; throughput category uses background hashes/s only to avoid double-counting requests. C-state counters diagnostic only.']+sorted(set(notes)))
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('directory');p.add_argument('--extension');p.add_argument('--output');a=p.parse_args();print(evaluate(a.directory,a.extension,a.output).read_text())
+    p=argparse.ArgumentParser();p.add_argument('directory');p.add_argument('--extension');p.add_argument('--output');method_arg(p)
+    a=p.parse_args()
+    dest=a.output or Path(a.directory)/f'recommendation-method{a.method}.txt'
+    print(evaluate(a.directory,a.extension,dest,a.method).read_text())

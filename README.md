@@ -94,14 +94,18 @@ When available, NAP's `power_profile` and `prewake` settings are displayed in th
 
 ## Understanding results
 
-Open `report.html` in a browser or use View results in the TUI. No network is required. Generate a report for older runs without sudo:
+New runs use **Method 4** and save `report.html` and `recommendation.txt`. To compare scoring methods on a saved run, choose **View results** in the TUI and select a method. You can also run these commands offline without sudo.
 
 ```sh
-python3 report.py results/quick
-python3 recommend.py results/quick
+python3 report.py results/quick --method 4
+python3 report.py results/quick --method 3
+python3 recommend.py results/quick --method 4
+python3 recommend.py results/quick --method 3
 ```
 
-Method 3 uses five categories with these weights (percent):
+Reanalysis writes `report-method4.html` and `recommendation-method4.txt` or their Method 3 equivalents. The original reports and measurements stay in place. Both commands default to Method 4 and accept `--output` for a custom filename. You can reanalyse compatible runs from earlier versions without repeating any workloads.
+
+Both methods use the same category weights (percent).
 
 | Priority | Idle efficiency | Mixed efficiency | Wakeup latency | Responsiveness | Throughput |
 |---|---:|---:|---:|---:|---:|
@@ -109,7 +113,11 @@ Method 3 uses five categories with these weights (percent):
 | Balanced | 25 | 25 | 20 | 20 | 10 |
 | Responsive | 10 | 15 | 30 | 35 | 10 |
 
-Scores use medians, paired repetitions and tolerance bands. Differences within two points or inconsistent paired rounds can prevent a unique recommendation. Fewer than three repetitions are preliminary. Missing metrics and quality failures can prevent scoring. These are descriptive heuristics, not statistical confidence intervals. C-state counters are diagnostic, not scored. Package energy is not total system energy or battery life.
+Scores use the median for each metric. Values within the tolerance of the best result receive full credit for that metric. Method 4 uses the larger of 5% and 2 µs for cyclictest and schbench wakeup latencies. For schbench request latencies the minimum is 10 µs. Method 3 uses a 10 µs minimum for both. Both methods use 2% for other metrics, with a minimum of 0.02 W for package power.
+
+A clear recommendation requires a lead of more than two points over each alternative in every paired round and overall. With three or more rounds, Method 4 also accounts for variation in the lead. For each competitor, it takes the median absolute deviation (MAD) of the signed round score gaps and adds it to the two-point threshold for the overall lead. For example, a MAD of 1.5 points requires an overall lead above 3.5 points. This changes only the recommendation. The scores keep their original weights.
+
+Fewer than three repetitions are preliminary. Missing metrics and quality failures can prevent scoring. These are descriptive heuristics, not statistical confidence intervals. C-state counters are diagnostic, not scored. Package energy is not total system energy or battery life.
 
 Raw per-measurement data, summary.txt, summary-full.txt, recommendation.txt, diagnostics.txt and results.csv remain available. Failed workload attempts are archived separately and retried once. The background monitor samples process activity outside the measurement window and provides diagnostics for sustained background activity.
 
@@ -133,7 +141,7 @@ Inhibitor cleanup is recorded in `inhibition-cleanup.json`, including helper ter
 python3 export_results.py results/quick public-results.tar.gz
 ```
 
-The reduced export excludes raw logs, command lines, process snapshots, raw NAP diagnostics and most sysfs paths. It retains CPU model, kernel release, selected measurements and available NAP settings with their two fixed sysfs keys. It retains selected diagnostic counters, known quality warnings and the number of failed attempts, but not their raw logs. Unknown warning text is omitted. Inspect it before sharing; CPU model and custom kernel names may still identify a system. It is not a complete backup and cannot be resumed. Generate public HTML from the extracted export, not from the original results. Raw results and HTML reports may contain identifying system information.
+The export defaults to Method 4. Pass `--method 3` for historical scoring. The reduced export excludes raw logs, command lines, process snapshots, raw NAP diagnostics and most sysfs paths. It retains CPU model, kernel release, selected measurements and available NAP settings with their two fixed sysfs keys. It retains selected diagnostic counters, known quality warnings and the number of failed attempts, but not their raw logs. Unknown warning text is omitted. Inspect it before sharing; CPU model and custom kernel names may still identify a system. It is not a complete backup and cannot be resumed. Generate public HTML from the extracted export, not from the original results. Raw results and HTML reports may contain identifying system information.
 
 ## Tested hardware and limitations
 

@@ -4,7 +4,7 @@ import math, threading, fcntl, re, argparse, csv, json, os, pathlib, random, sig
 P=pathlib.Path
 SYS=P('/sys/devices/system/cpu/cpuidle'); GOV=SYS/'current_governor'
 BASE=P(__file__).resolve().parent
-VERSION='1.2.0-rc1'
+VERSION='1.2.0-rc2'
 
 def read(p): return p.read_text().strip()
 def writegov(g):
@@ -216,6 +216,7 @@ from extension import WORK as EXT_WORK, calibrate, calibrate_schbench
 PROFILES={'extension':(3,180,120,60,15,5),'quick':(1,60,60,30,15,5),'standard':(3,180,120,60,15,5),'extended':(5,180,120,60,15,5)}
 WORK=['idle','periodic','random','cyclic-200','cyclic-1000','cyclic-5000','cyclic-10000','hackbench']
 from recommend import SETS
+from scoring import DEFAULT_METHOD
 PROFILE_WORK={**SETS, 'extension':EXT_WORK}
 def duration_for(c,k):
     return c['idle_duration'] if k=='idle' else c['cyclic_duration'] if k.startswith('cyclic') else 12 if k=='hackbench' else c['duration']
@@ -303,7 +304,7 @@ def execute(a,c,kinds,gs,root,publish):
     if any(k.startswith('schbench-') for k in kinds) and not a.resume:
         c['schbench_calibration']=calibrate_schbench()
         print('Schbench calibration:',c['schbench_calibration'],flush=True)
-    meta={'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':VERSION,'original_governor':original,**metadata()}
+    meta={'scoring_method':DEFAULT_METHOD,'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':VERSION,'original_governor':original,**metadata()}
     if (root/'manifest.json').exists():
         if not a.resume or json.loads(read(root/'manifest.json'))!=meta: raise RuntimeError('Existing run: use --resume with identical configuration and kernel')
     else:

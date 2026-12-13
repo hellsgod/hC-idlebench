@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Descriptive comparisons; never modify recommendation scores."""
 import json, statistics as st
+from scoring import DEFAULT_METHOD, tolerance
 
 def battery_context(sources):
     evidence=[]
@@ -20,7 +21,7 @@ def battery_context(sources):
         if seen: evidence.append(found)
     return evidence[0] if evidence and len(set(evidence))==1 else None
 
-def describe(gs,data,groups,n,battery):
+def describe(gs,data,groups,n,battery,method=DEFAULT_METHOD):
     lines=['','Governor characteristics','System battery: '+{True:'detected',False:'not detected',None:'unknown or conflicting evidence'}[battery]+'. Weights unchanged.']
     metrics=list(dict.fromkeys((w,k,d) for group in groups for family in group for w,k,d in family))
     for g in gs:
@@ -29,10 +30,12 @@ def describe(gs,data,groups,n,battery):
             a=data[g,w,k]; peers=[h for h in gs if h!=g]
             # Compare against best other median, with matched round checks.
             h=max(peers,key=lambda h:d*st.median(data[h,w,k])); b=data[h,w,k]; x,y=st.median(a),st.median(b)
-            def tol(v): return max(.05*v,10) if k.endswith('_us') else max(.02*v,.02 if k=='ts_PkgWatt' else 0)
-            diff=d*(x-y); direction=1 if diff>tol(y) else -1 if diff < -tol(y) else 0
-            consistent=n>=3 and direction!=0 and all(direction*d*(u-v)>tol(v) for u,v in zip(a,b))
-            comparable=direction==0 and n>=3 and all(abs(u-v)<=tol(v) for u,v in zip(a,b))
+            def tol(u,v):
+                ref = v if method == 3 else (max if d == 1 else min)(u,v)
+                return tolerance(k,ref,method)
+            diff=d*(x-y); direction=1 if diff>tol(x,y) else -1 if diff < -tol(x,y) else 0
+            consistent=n>=3 and direction!=0 and all(direction*d*(u-v)>tol(u,v) for u,v in zip(a,b))
+            comparable=direction==0 and n>=3 and all(abs(u-v)<=tol(u,v) for u,v in zip(a,b))
             category=('Strengths' if direction>0 else 'Weaknesses') if consistent else 'Comparable results' if comparable else 'Uncertain results'
             pct=f' ({(x-y)/y:+.1%})' if y else ''
             unit='us' if k.endswith('_us') else 'W' if k=='ts_PkgWatt' else 'J/MHash' if k=='Pkg_J_per_million_hashes' else 'requests/s' if k=='schbench_average_rps' else 'hashes/s' if k=='hashes_per_s' else 's'
