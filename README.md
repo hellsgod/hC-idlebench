@@ -117,7 +117,7 @@ Scores use the median for each metric. Values within the tolerance of the best r
 
 A clear recommendation requires a lead of more than two points over each alternative in every paired round and overall. With three or more rounds, Method 4 also accounts for variation in the lead. For each competitor, it takes the median absolute deviation (MAD) of the signed round score gaps and adds it to the two-point threshold for the overall lead. For example, a MAD of 1.5 points requires an overall lead above 3.5 points. This changes only the recommendation. The scores keep their original weights.
 
-Fewer than three repetitions are preliminary. Missing metrics and quality failures can prevent scoring. These are descriptive heuristics, not statistical confidence intervals. C-state counters are diagnostic, not scored. Package energy is not total system energy or battery life.
+Open **Scoring details** under a priority in the HTML report to see which comparisons passed the overall and per-round checks. A negative round gap means the other governor led in that round. Runs with fewer than three repetitions show preliminary results without a scoring table. Missing metrics and quality failures can prevent scoring. These are descriptive heuristics, not statistical confidence intervals. C-state counters are diagnostic, not scored. Package energy is not total system energy or battery life.
 
 Raw per-measurement data, summary.txt, summary-full.txt, recommendation.txt, diagnostics.txt and results.csv remain available. Failed workload attempts are archived separately and retried once. The background monitor samples process activity outside the measurement window and provides diagnostics for sustained background activity.
 

@@ -11,7 +11,7 @@ CORE=['idle','periodic','random',*CY,'schbench-0','schbench-75','race-to-idle']
 SETS={p:CORE.copy() for p in ('quick','standard','extended')}
 def load(root):
     return json.loads((root/'manifest.json').read_text()),[json.loads(p.read_text()) for p in root.glob('r*/result.json')]
-def evaluate(root, extension=None, output=None, method=DEFAULT_METHOD):
+def evaluate(root, extension=None, output=None, method=DEFAULT_METHOD, *, decisions=None):
     if method not in METHODS: raise ValueError("Unknown scoring method")
     root=Path(root); m,rows=load(root); sources=[(root,m,rows)]; issues=[]; notes=[]
     if extension:
@@ -94,15 +94,19 @@ def evaluate(root, extension=None, output=None, method=DEFAULT_METHOD):
         s={g:total(scores[g]) for g in gs}; order=sorted(gs,key=lambda g:-s[g]);best=order[0]
         alternatives = [best]
         details = []
+        comparisons = []
         for g in order[1:]:
             gaps = [total(r[best]) - total(r[g]) for r in rounds]
             margin = paired_margin(gaps, method)
             lead = s[best] - s[g]
+            comparisons.append((g, lead, margin, min(gaps)))
             if lead <= margin or min(gaps) <= 2:
                 alternatives.append(g)
             if method == 4 and n >= 3:
                 details.append(f'{best} vs {g} · lead {lead:.2f}, MAD {margin-2:.2f}, '
                                f'required lead > {margin:.2f}, smallest round gap {min(gaps):.2f}')
+        if decisions is not None:
+            decisions[name] = (s, alternatives, comparisons)
         lines+=['',name+': '+', '.join(f'{g} {s[g]:.2f}' for g in order)]
         if n<3:lines.append('Preliminary only: fewer than three repetitions.')
         if len(alternatives)>1:lines.append('Comparable or uncertain alternatives: '+', '.join(alternatives)+'. Keep current governor if among these.')

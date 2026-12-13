@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 — Stable release
+
+- Explain each recommendation in plain language and show paired comparisons under Scoring details for runs with at least three rounds.
+- Keep Method 4 scoring and measurement settings unchanged from RC2. Method 3 remains available for historical comparisons.
+- Validate Quick runs on the Ryzen 7 8845HS and Ryzen 9 9950X with RC1 and the Core i7-8550U with RC2.
+- Finish interrupted runs with the same runner version that started them. Use the current reports to reanalyse completed runs.
+
 ## 1.2.0-rc2
 
 - Use Method 4 for new runs with a 2 µs wakeup tolerance floor and a 10 µs request floor.

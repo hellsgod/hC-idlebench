@@ -84,3 +84,19 @@ class ScoringTests(unittest.TestCase):
             self.assertIn(f'Method {method}',doc)
             self.assertIn('Overall scores',doc)
             self.assertEqual(saved.read_text(),'original')
+
+    def test_report_explanations(self):
+        root=self.make_run([1.09,1.133,4],[.82,1,2])
+        doc=generate(root).read_text()
+        self.assertEqual(doc.count('<summary>Scoring details</summary>'),3)
+        self.assertIn('Rounds only',doc)
+        self.assertIn('median absolute deviation',doc)
+        self.assertNotIn('<p>Paired gaps (points)',doc)
+        legacy=generate(root,method=3).read_text()
+        self.assertNotIn('<th>MAD</th>',legacy)
+        self.assertIn('Recommended under tested conditions',legacy)
+
+    def test_quick_card(self):
+        doc=generate(self.make_run([1])).read_text()
+        self.assertIn('Preliminary alternatives',doc)
+        self.assertNotIn('Scoring details',doc)
