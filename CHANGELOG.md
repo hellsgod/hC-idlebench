@@ -1,45 +1,23 @@
 # Changelog
 
-## 1.3.0 — Stable release
+## 1.4.0 — Stable release
+
+The first public release since v1.2.0 includes the stability tools developed in v1.3.0.
+
+- Add optional Plasma Wayland focus measurements with Kate and Dolphin. Choose any combination of 0%, 50% and 100% worker levels, alone or alongside the regular workloads.
+- Run an unprivileged desktop check from the CLI or TUI. Detect the Wayland socket and check the pointer against the Dolphin test window.
+- Capture a separate unloaded baseline, session information and KWin CPU and memory use. Flag large changes across rounds and repeated leads by schedule position.
+- Report latency histograms, slow switch positions, pairwise focus comparisons, package power and available C-state counters. Export desktop timing and optional Python GC diagnostics.
+- Use Persistent mode, fixed 250 ms pauses and normal Python GC by default. Offer Legacy mode, alternative intervals and collection tracing for diagnostics.
+- Keep desktop tests off by default and outside scoring. Preserve existing profile timings and both scoring methods.
+
+## 1.3.0 — Internal release
 
 - Show how often a governor leads across rounds and whether the full ranking changes.
 - Compare independent runs in the TUI or CLI. Inspect metric spread, pairwise results, cyclictest histograms and recommendation stability.
 - Reuse validated calibration settings and check benchmark executable hashes across runs.
 - Include overall scores in standalone single-run reports. Save analyses as `stability.html` and keep older TUI reports accessible.
 - Keep benchmark workloads, timings and scoring unchanged. Resume unfinished runs with their original runner version.
-
-## 1.3.0-rc5
-
-- Save standalone analyses as stability.html. The TUI can still open older index.html reports.
-- Show the same Overall scores charts in both reports for individual runs. Preserve preliminary labels and separate A/A results.
-
-## 1.3.0-rc4
-
-- Show round leaders, shared first places, full rankings and point gaps for Standard and Extended runs with three or more scorable rounds.
-- Add round consistency to the regular HTML report and the within-run TUI, HTML, JSON and CSV analysis.
-- Keep scores, recommendations, Quick and independent-run comparisons unchanged.
-
-## 1.3.0-rc3
-
-- Select a calibration source, analyse one or several runs and reopen saved reports from the TUI.
-- Support offline report viewing and analysis on machines without a CPUIdle interface.
-- Show pairwise consistency in HTML, JSON and pairwise.csv. Flag fixed ordering across single-round runs.
-- Preserve scoring, benchmark workloads and measurement timing.
-
-## 1.3.0-rc2
-
-- Reuse validated race-to-idle work counts and recheck the selected schbench thread setting with `--calibration-from`.
-- Record executable SHA-256 hashes and check them on resume and in A/A comparisons.
-- Compare per-run scores, ranks and recommendations separately. Preserve preliminary status for Quick runs.
-- Show cyclictest threshold exceedances from raw histograms and identify direct score inputs.
-- Add scores.csv and cyclic-thresholds.csv. Keep Method 3 and Method 4 unchanged.
-
-## 1.3.0-rc1
-
-- Inspect per-metric spread and ordered trends in offline reports for new and saved runs.
-- Add standalone A/A comparisons of three or more independent runs with matching controls.
-- Export stability diagnostics to HTML, CSV and JSON. Record cyclictest p90 in new results.
-- Keep workloads, timing and both scoring methods unchanged. Resume interrupted runs with the original version.
 
 ## 1.2.0 — Stable release
 

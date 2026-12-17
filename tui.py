@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Keyboard-driven setup; no curses activity during measurement."""
+from dataclasses import dataclass, field
+import desktop as focus
 import curses, subprocess, sys, json, time, os
 from idlebench import BASE, SYS, GOV, WORK, EXT_WORK, PROFILE_WORK, PROFILES, read, estimate, VERSION
 
@@ -105,6 +107,27 @@ def show_analysis(screen, folder):
         lines.append('Pairwise consistency')
         lines.extend(f'  {k}: {v}' for k,v in Counter(r['state'] for r in pairs).items())
     lines.extend(f"Run {i}: {name}" for i,name in enumerate(data.get('sources',[]),1))
+    if data.get('desktop_drift'):
+        from desktop_drift import summarise
+        records=data['desktop_drift']
+        lines.append('Desktop timing and order · '+records[0]['mode'])
+        from desktop_session import flags
+        for change in flags(records):
+            lines.append('Review · '+' · '.join(map(str,change)))
+        from focus_gc import groups, summary
+        for run,work,group in groups(records):
+            if any(r.get('gc') for r in group):
+                blocks,events,slow,fast,ms,_=summary(group)
+                lines.append(f'Run {run} · {work} · GC {group[0]["gc_mode"]} · {events} collections · slow hits {slow} ({ms} ms) · fast hits {fast}')
+        trends,positions=summarise(records)
+        for run,w,app,n,counts,ties,flag in positions:
+            lines.append(f'Run {run} · {w} {app} · leads by position {counts} · ties {ties} · {flag}')
+        for run,w,app,g,medians,delta in trends:
+            lines.append(f'Run {run} · {w} {app} {g} · {medians} ms · {delta}%')
+    if data.get('desktop_pairs'):
+        lines.append('Desktop focus pairs · Diagnostic only')
+        for r in data['desktop_pairs']:
+            lines.append(f"{r['workload']} {r['metric']} {r['left']}/{r['right']} · {r['state']} · "+' '.join(r['outcomes']))
     lines.extend(data['notes'])
     for r in pairs:
         lines.append(f"{r['state']} | {r['workload']} {r['metric']} | {r['left']}/{r['right']} | " +
@@ -171,12 +194,108 @@ def stability_menu(screen, root):
             viewer(screen,None,['Analysis error · Q to return',str(exc)])
 
 
+@dataclass
+class DesktopOptions:
+    enabled: bool = False
+    synthetic: bool = True
+    loads: set = field(default_factory=lambda: set(focus.WORK))
+    mode: str = 'persistent'
+    interval: str = 'fixed'
+    gc: str = 'normal'
+
+    def workloads(self, selected):
+        if not self.enabled:
+            return selected.copy()
+        return (selected if self.synthetic else []) + [w for w in focus.WORK if w in self.loads]
+
+    def options(self):
+        return ['--focus-mode',self.mode,'--focus-interval',self.interval,'--focus-gc',self.gc]
+
+    def label(self):
+        if not self.enabled:
+            return 'Off'
+        levels = '/'.join(w.split('-')[1] for w in focus.WORK if w in self.loads)
+        return f'{levels}% · {self.mode} · {self.interval} · GC {self.gc}'
+
+
+def desktop_check(screen,cfg,opts):
+    if os.geteuid()==0:
+        menu(screen,'Run the TUI as your desktop user for this check',['Back'])
+        return
+    # Restore the normal terminal so live pointer messages remain visible.
+    curses.def_prog_mode()
+    curses.endwin()
+    try:
+        args=[sys.executable,str(BASE/'idlebench.py'),'--check-desktop',*opts.options()]
+        display=cfg.get('wayland_display','auto')
+        if display and display!='auto':
+            args.extend(['--wayland-display',display])
+        try:
+            subprocess.run(args,check=True)
+        except (OSError,subprocess.CalledProcessError) as exc:
+            print('Desktop check failed ·',exc)
+        input('Press Enter to return to the menu ')
+    except (EOFError,KeyboardInterrupt):
+        pass
+    finally:
+        curses.reset_prog_mode()
+        screen.clear()
+        screen.refresh()
+
+
+def desktop_menu(screen,cfg,opts,workloads,gs,settings):
+    pos=0
+    selectors={
+        5:('Focus mode','mode',('persistent','legacy'),['Persistent','Legacy']),
+        6:('Switch interval','interval',tuple(focus.INTERVALS),
+           ['Fixed · 250 ms','Jitter · 200–300 ms','Short · 125 ms','Long · 500 ms']),
+        7:('Python cyclic GC','gc',focus.GC_MODES,
+           ['Trace collections','Disable automatic GC while sampling','Normal · no tracing'])
+    }
+    while True:
+        chosen=opts.workloads(workloads)
+        seconds=estimate(dict(settings,focus_interval=opts.interval),gs,chosen)
+        labels=['Enable desktop tests     '+('Yes' if opts.enabled else 'No'),
+                'Include synthetic tests  '+('No · desktop only' if opts.enabled and not opts.synthetic else 'Yes')]
+        for w,title in zip(focus.WORK,('Idle          0%','Medium load  50%','Full load   100%')):
+            labels.append(('[x] ' if w in opts.loads else '[ ] ')+title)
+        for title,key,values,choices in selectors.values():
+            labels.append(f'{title:<25}'+choices[values.index(getattr(opts,key))])
+        labels.extend(['Run desktop check','Back'])
+        info=f'{seconds/60:.1f} min · {len(gs)*len(chosen)*settings["rounds"]} measurements · Check uses 8 unloaded pairs'
+        pos=menu(screen,'Desktop responsiveness',labels,pos,info)
+        if pos is None or pos==9:
+            return
+        if pos==0:
+            opts.enabled=not opts.enabled
+        elif pos==1:
+            opts.synthetic=not opts.synthetic if opts.enabled else False
+            opts.enabled=True
+        elif 2<=pos<=4:
+            load=focus.WORK[pos-2]
+            if opts.loads=={load}:
+                menu(screen,'Keep one load selected or disable desktop tests',['Back'])
+                continue
+            opts.loads.symmetric_difference_update({load})
+            opts.enabled=True
+        elif pos in selectors:
+            title,key,values,choices=selectors[pos]
+            index=menu(screen,title,choices,values.index(getattr(opts,key)))
+            if index is not None:
+                setattr(opts,key,values[index])
+        elif pos==8:
+            desktop_check(screen,cfg,opts)
+
+
 def setup(stdscr):
     from napdiag import description
     root=BASE/'results';available=read(SYS/'available_governors').split() if (SYS/'available_governors').is_file() and GOV.is_file() else [];cfg=json.loads(read(BASE/'config.json'))
     while True:
-        choice=menu(stdscr,'Main menu',['New benchmark','Resume benchmark','View results','Stability analysis','System information','Exit'])
-        if choice is None or choice==5:return
+        choice=menu(stdscr,'Main menu',['New benchmark','Resume benchmark','View results','Stability analysis','Desktop check','System information','Exit'])
+        if choice is None or choice==6:return
+        if choice==4:
+            desktop_check(stdscr,cfg,DesktopOptions())
+            continue
         if choice==3:
             stability_menu(stdscr,root)
             continue
@@ -215,18 +334,29 @@ def setup(stdscr):
                     else:menu(stdscr,'Report unavailable',['Back'])
                 continue
             return ['--resume','--output',str(paths[i].parent)]
-        if choice==4:menu(stdscr,'System information',['Driver: '+read(SYS/'current_driver'),'Current: '+read(GOV),'Available: '+', '.join(available),'Back'],info=description() if 'nap' in available else None);continue
+        if choice==5:menu(stdscr,'System information',['Driver: '+read(SYS/'current_driver'),'Current: '+read(GOV),'Available: '+', '.join(available),'Back'],info=description() if 'nap' in available else None);continue
+        desktop=DesktopOptions()
         source=None
         profile='standard';gs=[g for g in cfg['governors'] if g in available];ws=PROFILE_WORK[profile].copy();runs=3;inhibit=cfg.get('inhibit',True);ref=gs[0] if gs else ''
         j=0
         while True:
             r,i,d,cy,w,re=PROFILES[profile];c=dict(rounds=runs,idle_duration=i,duration=d,cyclic_duration=cy,warmup=w,rest=re)
-            labels = ['Profile: '+profile, 'Governors: '+', '.join(gs), 'Workloads: '+str(len(ws)),
+            c['focus_interval']=desktop.interval
+            chosen=desktop.workloads(ws)
+            synthetic_label=str(len(ws)) if not desktop.enabled or desktop.synthetic else 'Off · desktop only'
+            labels = ['Profile: '+profile, 'Governors: '+', '.join(gs), 'Synthetic workloads: '+synthetic_label,
                       'Repetitions: '+str(runs), 'Reference: '+ref, 'Inhibition: '+('On' if inhibit else 'Off'),
                       'Calibration: '+(source.name if source else 'Automatic'),
-                      f'Start ({estimate(c,gs,ws)/60:.1f} min, {len(gs)*len(ws)*runs} measurements)', 'Back']
+                      'Desktop responsiveness: '+desktop.label(),
+                      f'Start ({estimate(c,gs,chosen)/60:.1f} min, {len(gs)*len(chosen)*runs} measurements)', 'Back']
             j=menu(stdscr,'New benchmark',labels,j,info=description() if 'nap' in gs else None)
-            if j is None or j==8:break
+            if j is None or j==9:break
+            if j==7:
+                desktop_menu(stdscr,cfg,desktop,ws,gs,c)
+            if j==2 and desktop.enabled and not desktop.synthetic:
+                if menu(stdscr,'Synthetic tests are off',['Enable and edit','Back'])!=0:
+                    continue
+                desktop.synthetic=True
             if j==6:
                 choices=run_choices(root, calibration=True)
                 k=menu(stdscr,'Calibration',['Automatic',*choices.values()],info='Same runner version only. Settings are checked at launch.')
@@ -250,9 +380,25 @@ def setup(stdscr):
             if j==4 and gs:
                 k=menu(stdscr,'Reference',gs);
                 if k is not None:ref=gs[k]
-            if j==7 and gs and ws:
+            if j==8:
+                if not gs or not chosen:
+                    menu(stdscr,'Select a governor and at least one workload',['Back'])
+                    continue
+                args=['--profile',profile,'--governors',','.join(gs),'--workloads',','.join(chosen),
+                      '--runs',str(runs),'--reference',ref,'--output',str(root/time.strftime('%Y%m%d-%H%M%S'))]
+                if desktop.enabled:
+                    try:
+                        display=focus.check(cfg.get('wayland_display','auto'),desktop.mode)
+                    except Exception as exc:
+                        viewer(stdscr,None,['Desktop unavailable · Q to return',str(exc)])
+                        continue
+                    args+=desktop.options()+['--wayland-display',display]
+                if not inhibit:
+                    args.append('--no-inhibit')
+                if source:
+                    args+=['--calibration-from',str(source)]
                 if menu(stdscr,'Confirm benchmark',['Start','Cancel'])==0:
-                    return ['--profile',profile,'--governors',','.join(gs),'--workloads',','.join(ws),'--runs',str(runs),'--reference',ref,'--output',str(root/time.strftime('%Y%m%d-%H%M%S'))]+([] if inhibit else ['--no-inhibit'])+(['--calibration-from',str(source)] if source else [])
+                    return args
 
 def launch():
     args=curses.wrapper(setup)

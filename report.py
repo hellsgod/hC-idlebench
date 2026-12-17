@@ -5,6 +5,7 @@ import argparse, html, json, math, re, statistics, tempfile, os
 from pathlib import Path
 from scoring import DEFAULT_METHOD, method_arg
 from recommend import evaluate, load
+import desktop as focus
 
 def esc(x): return html.escape(str(x), quote=True)
 def finite(x): return isinstance(x,(int,float)) and math.isfinite(x)
@@ -141,16 +142,18 @@ def generate(root, output=None, method=DEFAULT_METHOD):
         checked=[r for r in rows if 'nap_config_changed' in r]
         add(tile('Configuration consistency','Changed or unreadable' if any(r['nap_config_changed'] for r in checked) else 'Unchanged at sampled boundaries' if checked and any('/sys/devices/system/cpu/nap/'+k in m.get('nap',{}) for k in ('power_profile','prewake')) else 'No recorded configuration' if checked else 'Not checked'))
         end()
-    section('Governor recommendations',f'Method {method} · ' + ('Wakeup floor 2 µs · Request floor 10 µs · 5% relative tolerance' if method == 4 else 'Historical scoring · 10 µs latency floor · 5% relative tolerance'))
+    only_focus=bool(cfg.get('workloads')) and set(cfg['workloads']).issubset(focus.WORK)
+    if not only_focus:
+        section('Governor recommendations',f'Method {method} · ' + ('Wakeup floor 2 µs · Request floor 10 µs · 5% relative tolerance' if method == 4 else 'Historical scoring · 10 µs latency floor · 5% relative tolerance'))
     scores = {}
     for name, decision in decisions.items():
         scores[name] = decision[0]
         add(decision_card(name, decision, n, method))
-    if not scores:
+    if not scores and not only_focus:
         ix=next((i for i,l in enumerate(lines) if l.startswith(('Inconclusive','No comparison','No integrated'))),None)
         add('<p class="warn">'+esc(lines[ix] if ix is not None else 'No recommendation available.')+'</p>')
         if ix is not None and lines[ix+1:]:add('<details><summary>Why no recommendation?</summary><pre>'+esc('\\n'.join(lines[ix+1:]))+'</pre></details>')
-    end()
+    if not only_focus: end()
     add(overall_panel(scores,method,n))
     from repeatability import round_panel, round_summary
     add(round_panel(round_summary(round_scores),method))
@@ -174,6 +177,30 @@ def generate(root, output=None, method=DEFAULT_METHOD):
             add('<details><summary>Metric details</summary><pre>'+esc('\n'.join(block))+'</pre></details></div>')
         add('</div>');end()
     ws=list(dict.fromkeys(cfg.get('workloads',[])+[r['workload'] for r in rows]))
+    desktop_work = [w for w in ws if w in focus.WORK]
+    if desktop_work:
+        from repeatability import table
+        section('Desktop responsiveness','Diagnostic only. The timer ends at KWin confirmation, before we can verify screen presentation.')
+        add('<p>Focus mode · '+esc(cfg.get('focus_mode','legacy'))+' · '+esc(cfg.get('focus_interval','fixed'))+' pauses · Python GC '+esc(cfg.get('focus_gc','unrecorded'))+' · Desktop results do not affect the overall scores.</p>')
+        add('<p>0, 50 and 100 specify CPU worker counts as a percentage of available logical CPUs. Busy shows actual activity. Each value is the median across completed rounds.</p>')
+        add(legend())
+        for w in desktop_work:
+            add('<h3>'+esc(w)+'</h3>')
+            for app in focus.APPS:
+                bars(app.title()+' · Median focus',med(w,app+'_focus_median_ms'),'ms')
+            def cell(g,key):
+                v=med(w,key).get(g)
+                return '—' if v is None else f'{v:.5g}'
+            add('<div style="overflow-x:auto">'+table(['Governor','App','Samples/round','Median ms','P90 ms','P95 ms','P99 ms','Max ms'],
+                [[g.upper(),a.title(),cell(g,'focus_pairs'),*[cell(g,a+'_focus_'+q+'_ms') for q in ('median','p90','p95','p99','max')]]
+                 for g in gs for a in focus.APPS])+table(['Governor','Workers','Busy %','Package W','Package J','Seconds'],
+                 [[g.upper(),*[cell(g,k) for k in ('desktop_workers','ts_Busy%','ts_PkgWatt','Pkg_energy_J','ts_duration_s')]] for g in gs])+'</div>')
+            residency=sorted({k for r in rows if r['workload']==w for k in r if (k.startswith(('ts_CPU%c','ts_Pkg%pc')) or re.fullmatch(r'ts_(?:C[0-9]+[A-Za-z]*|POLL)%',k))})
+            if residency:
+                add('<details><summary>C-state residency (%)</summary><div style="overflow-x:auto">'+table(
+                    ['Governor',*[k[3:] for k in residency]],[[g.upper(),*[cell(g,k) for k in residency]] for g in gs])+'</div></details>')
+        add('<p>Short runs have few tail samples. P99 can equal the maximum. Compare power and elapsed time alongside energy.</p>')
+        end()
     for title,metrics,subset in [
         ('Power consumption',[('ts_PkgWatt','Package power','W')],ws),
         ('Energy per unit of work',[('Pkg_J_per_million_hashes','Package energy','J/MHash')],ws),
@@ -185,8 +212,9 @@ def generate(root, output=None, method=DEFAULT_METHOD):
         add(legend())
         for w,label,unit,v in entries:bars(w+' · '+label,v,unit)
         end()
-    section('Measurement stability','Idle measurements across repetitions; lower CPU activity generally indicates a quieter baseline.')
-    add(legend());trend('Idle package power','ts_PkgWatt','W');trend('Idle CPU busy','ts_Busy%','%');end()
+    if 'idle' in ws:
+        section('Measurement stability','Idle measurements across repetitions; lower CPU activity generally indicates a quieter baseline.')
+        add(legend());trend('Idle package power','ts_PkgWatt','W');trend('Idle CPU busy','ts_Busy%','%');end()
     from stability import analyse, panel
     try:
         add(panel(analyse([root],method,include_rounds=False)))
@@ -212,15 +240,16 @@ def generate(root, output=None, method=DEFAULT_METHOD):
         add('<details><summary>Background diagnostics</summary><pre>'+esc(diag.read_text())+'</pre></details>')
     else:add('<p class="muted">Background diagnostics unavailable for this run.</p>')
     end()
-    add('<details><summary>Technical details · C-states and full recommendation</summary>')
+    add('<details><summary>Technical details · C-states'+('' if only_focus else ' and full recommendation')+'</summary>')
     for w in ws:
-        for k in sorted({k for r in rows for k in r if k.startswith(('ts_Pkg%','ts_CPU%')) or k in ('idle_above_pct','idle_below_pct')}):
+        for k in sorted({k for r in rows for k in r if k.startswith(('ts_Pkg%','ts_CPU%')) or re.fullmatch(r'ts_(?:C[0-9]+[A-Za-z]*|POLL)%',k) or k in ('idle_above_pct','idle_below_pct')}):
             bars(w+' · '+k.removesuffix('_pct')+(' (%)' if k.endswith('_pct') else ''),med(w,k),'%',100)
-    add('<pre>'+esc(rec)+'</pre></details>')
+    if not only_focus: add('<pre>'+esc(rec)+'</pre>')
+    add('</details>')
     for name in ('summary.txt','summary-full.txt'):
         f=root/name
         if f.exists():add('<details><summary>'+esc(name)+'</summary><pre>'+esc(f.read_text())+'</pre></details>')
-    add('<p class="muted">CPU package energy is not total system energy or battery life. C-state counters are diagnostic, not scored. Report generated by hC-idlebench v1.3.0.</p>')
+    add('<p class="muted">CPU package energy is not total system energy or battery life. C-state counters are diagnostic, not scored. Report generated by hC-idlebench v1.4.0.</p>')
     dest=Path(output) if output else root/'report.html'
     document='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>hC-idlebench report</title><style>'+CSS+'</style></head><body><main>'+''.join(out)+'</main></body></html>'
     with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=dest.parent,delete=False) as f:

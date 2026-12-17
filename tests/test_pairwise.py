@@ -49,7 +49,7 @@ class PairTests(unittest.TestCase):
                 (run/'manifest.json').write_text(json.dumps(m))
             self.assertEqual(list(tui.run_choices(base/'results',True)),[run])
             with patch.multiple(tui,BASE=base,SYS=base,GOV=base/'available_governors'), \
-                 patch('tui.menu',side_effect=[0,6,1,7,0]):
+                 patch('tui.menu',side_effect=[0,6,1,8,0]):
                 args=tui.setup(None)
             self.assertEqual(args[-2:],['--calibration-from',str(run)])
 

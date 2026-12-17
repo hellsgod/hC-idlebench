@@ -36,6 +36,8 @@ def evaluate(root, extension=None, output=None, method=DEFAULT_METHOD, *, decisi
     dest=Path(output) if output else root/'recommendation.txt'
     def emit(extra):
         dest.write_text('\n'.join(lines+extra)+'\n');return dest
+    if required and m['config'].get('workloads') and all(w.startswith('desktop-') for w in m['config']['workloads']):
+        return emit(['No integrated score for desktop diagnostics.'])
     if len(gs)<2:return emit(['No comparison available.'])
     if not required:return emit(['No integrated score for extension-only/custom profile.'])
     data={}; index={}

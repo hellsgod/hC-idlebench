@@ -11,6 +11,8 @@ CPU=re.compile(r'[A-Za-z0-9 ()@.+_\-]{1,160}')
 WARNINGS={'NAP configuration changed or unreadable','AC connection changed','Battery charging status changed','Direct RAPL unavailable','Battery window too short','Battery discharge measurement unavailable','More than 5% late bursts','Schbench calibration outside target','Schbench percentile parsing incomplete','Schbench average RPS unavailable'}
 METRICS={'nap_config_changed','hash_operations','late_bursts_pct','cyclic_overflow','power_source_changed','battery_status_changed','hackbench_s','cyclic_max_us','Pkg_J_per_million_hashes','hashes_per_s','schbench_average_rps','schbench_percentiles_parsed','idle_above_pct','idle_below_pct','elapsed_s','Pkg_energy_J','Cor_energy_J','battery_discharge_W','battery_power_now_W'}
 METRICS |= {f'{prefix}_p{q}_us' for prefix in ('cyclic','schbench_wakeup','schbench_request') for q in ('50','90','95','99','99.9')}
+import desktop as focus
+METRICS |= focus.FOCUS | focus.TIMING | focus.QUARTERS | {'governor_position'} | {'desktop_workers','focus_pairs'}
 def token(v):
     if not isinstance(v,str) or not TOKEN.fullmatch(v): raise ValueError('Invalid public metadata token')
     return v
@@ -23,6 +25,12 @@ def export(src,archive,method=DEFAULT_METHOD):
         m=json.loads((src/'manifest.json').read_text());c=m['config']
         safe={k:c[k] for k in ('rounds','duration','idle_duration','cyclic_duration','burst_hashes','hackbench_loops') if k in c and number(c[k])}
         safe.update(profile=token(c['profile']),workloads=[token(w) for w in c['workloads']],schbench_calibration={'target_met':c.get('schbench_calibration',{}).get('target_met') is True})
+        if c.get('focus_mode') in ('legacy','persistent'):
+            safe['focus_mode']=c['focus_mode']
+            if c.get('focus_gc') in focus.GC_MODES:
+                safe['focus_gc']=c['focus_gc']
+            if c.get('focus_interval') in focus.INTERVALS and c.get('focus_seed')==1404:
+                safe.update(focus_interval=c['focus_interval'],focus_seed=1404)
         mm={k:token(m[k]) for k in ('kernel','driver','version') if k in m};mm['governors']=[token(g) for g in m['governors']];mm['system_battery']=battery_context([(src,m,[])]);mm['config']=safe
         if m.get('original_governor'):mm['original_governor']=token(m['original_governor'])
         cpu=[]

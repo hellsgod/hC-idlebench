@@ -6,10 +6,11 @@ A standalone Linux CPU idle governor benchmark for exploring the trade-offs betw
 
 ## Features
 
-- Keyboard-driven TUI and CLI; automatic detection of available governors.
+- Keyboard-driven TUI and CLI with automatic detection of available governors.
 - Repeated workloads, rotating governor order, raw measurements and CSV summaries.
-- Efficiency, Balanced and Responsive recommendations; no forced winner.
-- Offline HTML reports with per-metric stability checks and A/A comparisons in the TUI and CLI.
+- Efficiency, Balanced and Responsive recommendations that allow ties.
+- Offline HTML reports with round rankings, metric stability and A/A comparisons across independent runs.
+- Optional Plasma Wayland focus measurements with Kate and Dolphin at three CPU loads.
 - Preflight background activity checks and sustained background activity diagnostics.
 - Read-only NAP configuration detection, consistency checks and per-measurement diagnostics.
 - Automatic workload retry, resume and inhibitor cleanup logging.
@@ -58,7 +59,9 @@ Extract the release into a directory owned by your user. From a logged-in deskto
 python3 idlebench.py
 ```
 
-The TUI requests sudo when starting or resuming a measurement. For CLI usage:
+The TUI requests sudo when starting or resuming a benchmark. You can check the desktop and analyse saved results as your regular user.
+
+To run a Quick benchmark, estimate a Standard run or resume an interrupted Quick run from the CLI, use the corresponding command below.
 
 ```sh
 sudo ./idlebench.py --profile quick --output results/quick
@@ -80,6 +83,88 @@ All three use idle, periodic, random, cyclic-1000, cyclic-5000, schbench-0, schb
 
 Cyclictest runs with `--quiet` and saves the final histogram in `workload.txt`. An empty or missing histogram triggers the same retry as a failed workload.
 
+## Desktop responsiveness (experimental)
+
+Start **Desktop check** from the main menu as your desktop user. It shows the runner version and tries eight unloaded Kate/Dolphin pairs with Persistent, Fixed and Normal GC. No governor changes or sudo are involved. Press Enter after the check to return to the menu.
+
+In **New benchmark → Desktop responsiveness**, switch **Enable desktop tests** to **Yes**. Desktop tests are off by default. Choose any combination of **Idle (0%)**, **Medium load (50%)** and **Full load (100%)**. The estimated duration and measurement count update as you change the selection.
+
+- Leave **Include synthetic tests** enabled to append the selected desktop loads to the benchmark.
+- Choose **No** to run only the selected desktop loads. Your synthetic selection is preserved while you edit this benchmark. Turning desktop tests off restores that selection.
+- Choose **Focus mode**, **Switch interval** and **Python cyclic GC**. **Run desktop check** uses these settings for eight unloaded pairs and returns to the same submenu. The check is available even when desktop measurements are off.
+
+For a short validation, select **Quick** first, choose **TEO** as the only governor if available and set **Repetitions** to **3**. Enable desktop tests, disable synthetic tests and leave only **Medium load** selected. Return with **Back** or **Q**. **Start** should show three measurements. Desktop measurements are diagnostic and leave both scoring methods unchanged.
+
+Use an unlocked Plasma Wayland session with KWin scripting, Kate, Dolphin and PyGObject (Arch package `python-gobject`). Leave `wayland_display` set to `auto`. The check and TUI use the active `WAYLAND_DISPLAY`. If the variable is unavailable, the runner looks for a single user-owned `wayland-N` socket. The TUI passes its selection through sudo. For multiple sessions, pass `--wayland-display "$WAYLAND_DISPLAY"` on the CLI or set the socket name in `config.json`. The runner uses the invoking user's session bus and launches the helper with that user's credentials. No input injection daemon is required.
+
+Save any open work and park the pointer outside the **Dolphin test window**, including its title bar and borders. When Kate fills the screen, move the pointer over an area of Kate that Dolphin does not cover. Keep it still throughout the run. The helper checks only the temporary Dolphin window, even when Kate has focus. It never moves the pointer or stores coordinates. Missing or ambiguous Dolphin geometry or unavailable cursor information gives **unknown**.
+
+During `--check-desktop` and the initial baseline, an **inside** result gives you up to 10 seconds to move outside Dolphin. The helper rechecks about twice per second and continues as soon as it detects **outside**. After the timeout it continues with a warning. The standalone check reads the position again after the last focus pair and prints both the start and end states. A successful focus test only confirms window switching.
+
+Timed benchmark blocks use one pre-measurement snapshot. Keep the pointer still during these blocks. No polling runs inside a timed focus loop.
+
+Leave the desktop untouched. Temporary Kate and Dolphin windows take focus repeatedly. The helper asks KWin to close windows with the run's unique token on exit. If cleanup is interrupted, check for leftover test windows. Disable automatic locking during the test if inhibition is unavailable.
+
+```sh
+# Verify eight focus pairs without sudo, background load or governor changes
+./idlebench.py --check-desktop
+
+# Only the focus workload, once per available governor
+sudo ./idlebench.py --quick --workloads desktop-0 --output results/focus-smoke
+
+# Standard benchmark with all three additional loads
+sudo ./idlebench.py --profile standard --desktop-focus all --output results/standard-focus
+```
+
+For CLI runs, `--desktop-focus idle` appends only the unloaded test. Use `--workloads desktop-0,desktop-50,desktop-100` for a standalone comparison. A focus-only selection has no overall score. The older custom `desktop_command` workload is separate.
+
+When a desktop workload is selected, a short baseline runs before the first governor change. It uses the current governor, 16 Kate/Dolphin pairs and no background workers. Allow about 17 extra seconds at the default interval. Resume creates a separate baseline if desktop blocks are still pending. Each launch stores its reference in `desktop-session-N/baseline.json`. These samples are excluded from round statistics and scoring.
+
+Worker counts are zero, half the available logical CPUs rounded down, or one per available logical CPU. Workers continuously hash 16 KiB blocks. They are scheduled normally. Check actual Busy % in the report. The middle setting requires at least two logical CPUs.
+
+The measurement alternates Kate and Dolphin, sleeping 250 ms after each activation by default. Quick collects 120 pairs per measurement and Standard or Extended collects 240. Elapsed time includes focus delays. Application startup, the initial focus check, worker startup and cleanup take place outside the turbostat interval. The interval includes a small relay process and the KWin script calls. The estimate includes approximate setup time.
+
+To check whether regular pauses influence the timing pattern, choose **Jitter** in the TUI after opening **Switch interval**. On the command line, run the same workload twice with different pause settings.
+
+```sh
+sudo ./idlebench.py --quick --workloads desktop-50 --runs 3 --focus-interval fixed --output results/focus-fixed
+sudo ./idlebench.py --quick --workloads desktop-50 --runs 3 --focus-interval jitter --output results/focus-jitter
+```
+
+**Fixed** uses 250 ms. **Jitter** varies the requested pause from 200 to 300 ms with an exact mean of 250 ms per application. Each round uses its own seed (1404 for round one, then 1405, 1406 and so on). Governors, retries and resumed measurements share the same schedule for a given round and pair count. Actual time between requests also includes processing and scheduling delays. Compare the two reports separately. A/A analysis requires matching pause settings.
+
+For a wider timing check, **Short** requests 125 ms and **Long** requests 500 ms. Both keep the same number of activations. A Quick block spends 30, 60 or 120 seconds in planned pauses with Short, Fixed or Long respectively. Check the estimated runtime before starting.
+
+Select **Persistent** (default) or **Legacy** in the TUI. Both modes time the trip to KWin and back to the helper, including IPC and scheduling. Neither measures physical input or the time until the monitor displays a frame.
+
+- **Persistent** loads one script for each governor, workload and round before sampling. KWin asks for the next target over D-Bus and waits for the helper to reply. The interval begins with that reply and ends at the activation confirmation. The script is released after measurement.
+- **Legacy** starts timing when the helper writes the script and includes loading it for each activation. Timing ends at focus confirmation. Unloading follows the timed interval. The report also shows dispatch to confirmation separately. This mode follows the focus protocol used by hC-regression-tester v0.5.1. The isolated workload omits file operations and other application phases.
+
+Use a fresh output directory for each mode. There is no automatic fallback. A/A comparisons and calibration reuse require matching modes. Run the short check before a longer measurement.
+
+```sh
+./idlebench.py --check-desktop
+./idlebench.py --check-desktop --focus-mode legacy
+sudo ./idlebench.py --quick --workloads desktop-50 --runs 3 --focus-mode persistent --output results/focus-persistent
+sudo ./idlebench.py --quick --workloads desktop-50 --runs 3 --focus-mode legacy --output results/focus-legacy
+```
+
+Run each command separately under comparable conditions. Compare the trend and order effects within each mode. Absolute times cover different intervals. For repeated comparisons, alternate which mode runs first.
+
+### Checking Python garbage collection
+
+The **Python cyclic GC** menu controls the desktop helper during each sampling loop. **Normal** (default) leaves the runtime alone and installs no callback. **Trace** records automatic and explicit collections. **Disabled** temporarily suspends automatic cyclic collection while keeping callbacks active for explicit collections. The helper restores the previous state even if sampling fails. Reference counting continues in every mode. Other processes, including KWin and the background workers, are outside this measurement.
+
+For a short diagnostic, keep the governor, load, pause and focus protocol constant. Substitute any available governor for `teo`. Start with the first run and check for overlaps before trying the second.
+
+```sh
+./idlebench.py --check-desktop --focus-gc trace
+sudo ./idlebench.py --quick --governors teo --workloads desktop-50 --runs 3 --focus-gc trace --output results/gc-trace
+sudo ./idlebench.py --quick --governors teo --workloads desktop-50 --runs 3 --focus-gc disabled --output results/gc-disabled
+```
+
+Use `--focus-gc normal` to check whether tracing itself changes the pattern. Review different modes in separate reports. Resume restores the saved mode. A/A comparisons and calibration reuse require matching settings.
+
 ## Preparing your system
 
 Keep power source, power policy, display brightness and background activity constant. Exclude the benchmark directory from file indexing (e.g. Baloo or Tracker). Check inhibition status and manually prevent sleep, locking and display changes if necessary. Do not close the lid. Avoid active charging transitions where possible. For controlled governor comparisons use the same kernel; a governor-specific AutoFDO profile may influence results.
@@ -93,6 +178,8 @@ Before calibration, a 30-second preflight samples CPU activity in six intervals.
 When available, NAP's `power_profile` and `prewake` settings are displayed in the TUI and recorded in the run manifest. hC-idlebench never changes these settings. Configure them externally before starting a run and keep them constant throughout the comparison. Missing interfaces are supported; unreadable settings are marked `[unreadable]`.
 
 ## Understanding results
+
+For a quick overview, open `report.html`. Look at **Round consistency** to see whether the leader changed across rounds. Use **Metric stability** to identify the measurements behind those changes. A governor can lead in every round by too little to earn a clear recommendation.
 
 New runs use **Method 4** and save `report.html` and `recommendation.txt`. To compare scoring methods on a saved run, choose **View results** in the TUI and select a method. You can also run these commands offline without sudo.
 
@@ -124,6 +211,28 @@ Open **Scoring details** under a priority in the HTML report to see which compar
 Raw per-measurement data, summary.txt, summary-full.txt, recommendation.txt, diagnostics.txt and results.csv remain available. Failed workload attempts are archived separately and retried once. The background monitor samples process activity outside the measurement window and provides diagnostics for sustained background activity.
 
 When started through sudo, hC-idlebench copies new and changed files to the output directory after each measurement and makes a full copy on exit. Let the runner finish before archiving the results.
+
+### Reading desktop results
+
+Open **Desktop responsiveness** in `report.html` for each application's median, p90, p95, p99 and maximum in milliseconds. Each table cell uses the median of the per-round summaries. Check the number of samples before drawing conclusions about tails. The same section shows package power, energy, duration, Busy % and available C-state residency. Raw ordered timings are in the measurement's `workload.txt`. Inspect `desktop.log` for helper errors.
+
+Under **Metric stability → Desktop timing and order**, **Focus latency distribution** shows 0.25 ms bins and the fraction of focus changes above 6 ms. The threshold falls in a gap observed on one Ryzen 9 9950X. Other systems can have very different distributions. Open **Switch positions above 6 ms** to check whether slower events recur at similar positions. Earlier desktop results can be reanalysed when the ordered samples are still available. Reduced public exports omit the raw observations.
+
+In `workload.txt`, `trace.start_ns` records monotonic measurement start times relative to the first activation in that block. `trace.pause_ms` records the requested pause **after** each activation. Both arrays alternate Kate and Dolphin starting with Kate. For example, the pause at index 0 precedes the activation at index 1. The last pause remains inside the measurement interval.
+
+**Python garbage collection** shows how many slow (>6 ms) and faster (≤6 ms) activations intersect a collection. Each activation counts once even when several collections overlap it. The duration columns include only the portions inside the timing window. Collections between activations contribute to the collection count alone. Open **Overlapping activations** for the individual measurements. A trace with zero collections differs from an unavailable trace. Coincidence alone cannot identify the cause of a delay.
+
+The helper stores `trace.gc_events` as arrays of `[start_ns, stop_ns, generation]` on the same time axis as `trace.start_ns`. An event can start before the first activation. The standalone stability analysis writes `desktop-gc.csv` for traced blocks. Public exports keep the mode and omit event traces. Historical runs have no GC data.
+
+With at least three rounds or three comparable runs, **Desktop focus pairs** compares median focus times separately using a provisional 5% band around the faster median. See `desktop-pairs.csv` and `stability.json`. The band describes repeatability and makes no claim about perceptibility. Keep display configuration, compositor settings and application versions constant.
+
+Under **Desktop session**, check the launch baseline, system uptime, KWin process age and installed Plasma and KWin versions where available. Process age is measured from the start of the compositor. A new compositor can be younger than the login session. KWin CPU time per switch includes other compositor work during the sample loop. Use the same pointer placement and comparable session conditions across runs. The reduced public export omits the baseline, pointer checks and session ages.
+
+A review warning marks a change of at least 20% in either direction between the first and last available rounds for the same run, governor and workload. This provisional rule checks the Kate and Dolphin medians and KWin CPU time per switch. Inspect the intermediate rounds and any changes in the session before attributing a difference to the governor. The unloaded baseline is never compared with loaded blocks for this warning.
+
+**Desktop timing and order** compares the median of the first quarter of each ordered sample series with its last quarter. It also tracks round medians and counts first places by governor position in the schedule. Review flags a position leading every complete round (minimum three). Exact ties are counted separately. These checks are diagnostic and do not apply the 5% pairwise band.
+
+The report includes script setup, median dispatch times, legacy load and unload medians and KWin process snapshots where available. CPU time is cumulative, RSS is resident memory. Changes include other compositor activity. The standalone analysis writes `desktop-drift.csv`. For older desktop runs without saved positions it reconstructs positions from the scheduled rotation and reads quarter medians from validated raw samples. Missing timings remain blank.
 
 ### Comparing independent runs
 
@@ -202,11 +311,11 @@ The export defaults to Method 4. Pass `--method 3` for historical scoring. The r
 
 ## Tested hardware and limitations
 
-Development testing covered Intel Kaby Lake Refresh (ThinkPad T480s), AMD Zen 4 (Ryzen 7 8845HS) and Zen 5 (Ryzen 9 9950X). A Quick run with the official Arch Linux kernel (MENU and TEO only) was also validated on the ThinkPad T480s. Other hardware and desktop environments need further validation. Inhibition is best effort. Short-lived background processes may be missed; thermal stabilization is not automatic. Normal cleanup restores the original governor; forced termination or power loss cannot guarantee restoration. The release candidates were tested on linux-hC and stock Arch Linux; this does not establish compatibility with all systems.
+Development testing covered Intel Kaby Lake Refresh (ThinkPad T480s), AMD Zen 4 (Ryzen 7 8845HS) and Zen 5 (Ryzen 9 9950X). A Quick run with the official Arch Linux kernel (MENU and TEO only) was also validated on the ThinkPad T480s. Other hardware and desktop environments need further validation. Inhibition is best effort. Short-lived background processes may be missed; thermal stabilization is not automatic. Normal cleanup restores the original governor; forced termination or power loss cannot guarantee restoration. The experimental desktop workload was tested on a Ryzen 9 9950X with Plasma Wayland and KWin 6.8.4.
 
 ## Development and validation
 
-Run the automated NAP configuration regression tests without sudo:
+Run the automated regression tests without sudo:
 
 ```sh
 python3 -m unittest discover -s tests
@@ -216,11 +325,11 @@ See [CHANGELOG.md](CHANGELOG.md) for version-specific changes.
 
 ## License
 
-GPL-3.0-only; see LICENSE. External benchmark tools are separate projects with their own licenses.
+GPL-3.0-only. See LICENSE. The adapted desktop helper retains its GPL-3.0-or-later notice. External benchmark tools are separate projects with their own licenses.
 
 ## Example reports
 
-Reduced public reports from development and release-candidate runs (download and open locally):
+Explore real benchmark results directly in your browser. No download or installation required.
 
 | Hardware | Architecture | Profile | Report |
 |---|---|---|---|

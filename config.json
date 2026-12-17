@@ -24,7 +24,7 @@
   "cyclic_duration": 270,
   "video": "",
   "desktop_command": [],
-  "wayland_display": "wayland-0",
+  "wayland_display": "auto",
   "burst_hashes": 250,
   "battery_sample_s": 15,
   "inhibit": true

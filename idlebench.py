@@ -4,7 +4,8 @@ import math, threading, fcntl, re, argparse, csv, json, os, pathlib, random, sig
 P=pathlib.Path
 SYS=P('/sys/devices/system/cpu/cpuidle'); GOV=SYS/'current_governor'
 BASE=P(__file__).resolve().parent
-VERSION='1.3.0'
+import desktop as focus
+VERSION='1.4.0'
 
 def read(p): return p.read_text().strip()
 def writegov(g):
@@ -27,9 +28,9 @@ def system_supply(d):
 
 def dump(p,obj):
     tmp=p.with_suffix('.tmp'); tmp.write_text(json.dumps(obj,indent=2,allow_nan=False)+'\n'); tmp.replace(p)
-def command(args,path):
+def command(args,path,stdin=None):
     with path.open('w') as f, path.with_name('stderr.txt').open('w') as err:
-        proc=subprocess.Popen(args,stdout=f,stderr=err,start_new_session=True)
+        proc=subprocess.Popen(args,stdin=stdin,stdout=f,stderr=err,start_new_session=True)
         try:
             if proc.wait(): raise subprocess.CalledProcessError(proc.returncode,args)
         finally:
@@ -73,7 +74,7 @@ def read_power(paths):
     return {'monotonic_s': time.monotonic(), **collect(paths)}
 
 
-def measure(cmd, directory, interval, row):
+def measure(cmd, directory, interval, row, channel=None):
     # Keep file writes and slow sensor scans outside the CPUIdle snapshots.
     t0 = thermal()
     paths = supply_paths()
@@ -92,7 +93,7 @@ def measure(cmd, directory, interval, row):
     try:
         start = time.monotonic()
         command(['turbostat','--quiet','--Summary','--out',str(directory/'turbostat.txt'),'--'] + cmd,
-                directory/'workload.txt')
+                directory/'workload.txt',channel)
         end = time.monotonic()
     finally:
         stop.set()
@@ -193,7 +194,7 @@ def summarize(root):
                     vals=[r[k] for r in rr if isinstance(r.get(k),(int,float)) and k!='round']
                     if vals: print(f'    {k}: median={statistics.median(vals):.5g}, min={min(vals):.5g}, max={max(vals):.5g}, sd={statistics.stdev(vals) if len(vals)>1 else float("nan"):.5g}',file=f)
 
-    compact=['ts_PkgWatt','Pkg_energy_J','ts_Pkg%pc8','ts_CPU%c1','idle_above_pct','idle_below_pct','hash_operations','Pkg_J_per_million_hashes','cyclic_p50_us','cyclic_p99_us','cyclic_p99.9_us','cyclic_max_us','cyclic_overflow','hackbench_s','worker_count','hashes_per_s','race_median_ms','race_total_work_s','race_max_ms','schbench_p50_us','schbench_p95_us','schbench_p99_us','schbench_p99.9_us','schbench_percentiles_parsed','battery_discharge_W','battery_power_now_W','late_bursts_pct','max_lateness_s','ts_CoreTmp','ts_PkgTmp']
+    compact=sorted(focus.FOCUS)+['ts_PkgWatt','Pkg_energy_J','ts_Pkg%pc8','ts_CPU%c1','idle_above_pct','idle_below_pct','hash_operations','Pkg_J_per_million_hashes','cyclic_p50_us','cyclic_p99_us','cyclic_p99.9_us','cyclic_max_us','cyclic_overflow','hackbench_s','worker_count','hashes_per_s','race_median_ms','race_total_work_s','race_max_ms','schbench_p50_us','schbench_p95_us','schbench_p99_us','schbench_p99.9_us','schbench_percentiles_parsed','battery_discharge_W','battery_power_now_W','late_bursts_pct','max_lateness_s','ts_CoreTmp','ts_PkgTmp']
     compact += ['ts_Busy%','ts_CorWatt','Cor_energy_J'] + [k for k in keys if k.startswith(('schbench_wakeup_','schbench_request_','schbench_rps_','race_')) and k not in compact] + ['schbench_average_rps']
     reference=json.loads(read(root/'manifest.json'))['config'].get('reference','menu')
     with (root/'summary.txt').open('w') as f:
@@ -221,7 +222,8 @@ PROFILE_WORK={**SETS, 'extension':EXT_WORK}
 def duration_for(c,k):
     return c['idle_duration'] if k=='idle' else c['cyclic_duration'] if k.startswith('cyclic') else 12 if k=='hackbench' else c['duration']
 def estimate(c,gs,kinds):
-    return len(gs)*c['rounds']*sum(duration_for(c,k)+c['warmup']+c['rest']+1 for k in kinds)
+    overhead=9+32*focus.INTERVALS[c.get('focus_interval','fixed')]/1000 if set(kinds).intersection(focus.WORK) else 0
+    return overhead+len(gs)*c['rounds']*sum((9+2*focus.pairs(c['duration'])*(focus.INTERVALS[c.get('focus_interval','fixed')]/1000+.01) if k in focus.WORK else duration_for(c,k))+c['warmup']+c['rest']+1 for k in kinds)
 def expanded(c):
     return [x for k in c['workloads'] for x in ([f'cyclic-{i}' for i in c['cyclic_intervals']] if k=='cyclic' else [k])]
 def binary_hashes(required):
@@ -257,7 +259,7 @@ def reuse_calibration(source, current):
         cfg['race_calibration'] = old.get('race_calibration')
     if any(w.startswith('schbench-') for w in cfg['workloads']):
         cfg['schbench_calibration'] = old.get('schbench_calibration')
-    validate(cfg,PROFILES,WORK+EXT_WORK+['video','desktop'],True)
+    validate(cfg,PROFILES,WORK+EXT_WORK+focus.WORK+['video','desktop'],True)
     if 'schbench_calibration' in cfg and not cfg['schbench_calibration']['target_met']:
         raise ValueError('Source schbench calibration outside target')
     return cfg
@@ -266,7 +268,25 @@ def reuse_calibration(source, current):
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--config',default=str(BASE/'config.json'));ap.add_argument('--output');ap.add_argument('--resume',action='store_true');ap.add_argument('--quick',action='store_true');ap.add_argument('--profile',choices=PROFILES);ap.add_argument('--governors');ap.add_argument('--workloads');ap.add_argument('--runs',type=int);ap.add_argument('--reference');ap.add_argument('--estimate',action='store_true');ap.add_argument('--tui',action='store_true');ap.add_argument('--no-inhibit',action='store_true')
     ap.add_argument('--calibration-from',metavar='RUN',help='Reuse validated race work and schbench thread settings from a matching raw run')
+    ap.add_argument('--desktop-focus',choices=['idle','all'],help='Append Plasma focus tests with zero or all worker levels')
+    ap.add_argument('--check-desktop',action='store_true',help='Try eight focus pairs without sudo, load or governor changes')
+    ap.add_argument('--wayland-display',metavar='SOCKET',help='Select the desktop Wayland socket (default: auto)')
+    ap.add_argument('--focus-mode',choices=('persistent','legacy'),help='KWin focus protocol for desktop tests (default persistent)')
+    ap.add_argument('--focus-interval',choices=tuple(focus.INTERVALS),help='Pause in ms (fixed 250, jitter 200–300, short 125, long 500)')
+    ap.add_argument('--focus-gc',choices=focus.GC_MODES,help='Desktop helper cyclic GC (normal by default, trace, or disabled during sampling)')
     a=ap.parse_args()
+    if (a.focus_mode or a.focus_interval or a.focus_gc) and (a.resume or a.tui):
+        ap.error('Resume uses saved focus settings. Select mode and interval in the TUI for new runs.')
+    if a.wayland_display is not None and (a.resume or a.tui):
+        ap.error('Display selection is saved on the initial run. Use config.json for the TUI.')
+    if a.check_desktop:
+        if os.geteuid()==0 or any((a.output,a.tui,a.resume,a.estimate,a.desktop_focus,a.workloads,a.profile,a.runs,a.governors,a.quick,a.calibration_from)):
+            ap.error('Use --check-desktop by itself as a desktop user')
+        print(f'hC-idlebench v{VERSION} · Desktop check',flush=True)
+        focus.smoke(a.wayland_display or json.loads(read(P(a.config))).get('wayland_display','auto'),a.focus_mode or 'persistent',a.focus_interval or 'fixed',a.focus_gc or 'normal')
+        return
+    if a.desktop_focus and (a.resume or a.tui):
+        ap.error('Use --desktop-focus with a new CLI run')
     if a.calibration_from and (a.resume or a.tui):
         ap.error('Use --calibration-from with a new CLI run')
     if sys.version_info < (3,12): ap.error('Python 3.12 or newer required')
@@ -299,16 +319,33 @@ def prepare(a,root,publish):
     else:
         profile='quick' if a.quick else a.profile or 'standard'
         r,i,d,cy,w,re_=PROFILES[profile];c.update(profile=profile,rounds=r,idle_duration=i,duration=d,cyclic_duration=cy,warmup=w,rest=re_)
+        if a.wayland_display: c['wayland_display']=a.wayland_display
         if a.governors:c['governors']=a.governors.split(',')
         c['workloads']=PROFILE_WORK[profile].copy()
         if a.workloads:c['workloads']=a.workloads.split(',')
+        if a.desktop_focus:
+            c['workloads'].extend(focus.WORK[:1] if a.desktop_focus=='idle' else focus.WORK)
         if a.runs is not None:c['rounds']=a.runs
         if a.reference:c['reference']=a.reference
         c['inhibit']=c.get('inhibit',True) and not a.no_inhibit
     from validation import validate
-    validate(c,PROFILES,WORK+EXT_WORK+['video','desktop'],a.resume)
+    validate(c,PROFILES,WORK+EXT_WORK+focus.WORK+['video','desktop'],a.resume)
     kinds=expanded(c);c['workloads']=kinds
-    if any(k not in WORK+EXT_WORK+['video','desktop'] for k in kinds) or len(set(kinds))!=len(kinds):ap.error('Invalid or duplicate workloads')
+    if set(kinds).intersection(focus.WORK):
+        if not a.resume:
+            c['focus_mode']=a.focus_mode or 'persistent'
+            c['focus_interval']=a.focus_interval or 'fixed'
+            c['focus_seed']=1404
+            c['focus_gc']=a.focus_gc or 'normal'
+        if c.get('focus_gc') not in focus.GC_MODES:
+            ap.error('Invalid desktop GC mode')
+        if c.get('focus_interval') not in focus.INTERVALS or c.get('focus_seed')!=1404:
+            ap.error('Invalid desktop interval settings')
+        if c.get('focus_mode') not in ('persistent','legacy'):
+            ap.error('Invalid desktop focus mode')
+    elif a.focus_mode or a.focus_interval or a.focus_gc:
+        ap.error('A focus option requires a desktop focus workload')
+    if any(k not in WORK+EXT_WORK+focus.WORK+['video','desktop'] for k in kinds) or len(set(kinds))!=len(kinds):ap.error('Invalid or duplicate workloads')
     if any(c[k]<=0 for k in ('burst_hashes','battery_sample_s','duration','rounds','idle_duration','cyclic_duration')):ap.error('Positive settings required')
     available=read(SYS/'available_governors').split();gs=[g for g in c['governors'] if g in available]
     if not gs or len(set(gs))!=len(gs):ap.error('Select available unique governors')
@@ -327,7 +364,20 @@ def execute(a,c,kinds,gs,root,publish):
     if 'video' in kinds and not P(c['video']).is_file(): raise RuntimeError('Set video to a local file')
     if 'desktop' in kinds and not c['desktop_command']: raise RuntimeError('Set desktop_command')
     if any(k in kinds for k in ('video','desktop')) and not os.environ.get('SUDO_USER'): raise RuntimeError('GUI workloads require sudo from desktop user')
+    if set(kinds).intersection(focus.WORK+['video','desktop']):
+        c['wayland_display']=focus.resolve_display(c.get('wayland_display','auto'))
+        print('Wayland display:',c['wayland_display'],flush=True)
     hashes = binary_hashes(required)
+    if set(kinds).intersection(focus.WORK):
+        focus.check(c['wayland_display'],c['focus_mode'])
+        for app in focus.APPS:
+            with open(shutil.which(app,path=os.defpath),'rb') as f:
+                hashes[app] = hashlib.file_digest(f,'sha256').hexdigest()
+        plan={k:focus.workers(k) for k in kinds if k in focus.WORK}
+        if a.resume and c.get('desktop_workers') != plan:
+            raise ValueError('Desktop CPU availability changed')
+        c['desktop_workers']=plan
+        print('Desktop focus will switch Kate and Dolphin windows. Leave Plasma unlocked and untouched.',flush=True)
     from activity import preflight
     print('Preflight: sampling background activity for 30 seconds...',flush=True)
     while True:
@@ -378,6 +428,12 @@ def execute(a,c,kinds,gs,root,publish):
         if status['enabled'] and any(status.get(k)!='acquired' for k in ('display','screen_lock','suspend')):
             print('WARNING: Inhibition incomplete; configure desktop power settings manually.',flush=True)
         try:
+            session_id=None
+            if set(kinds).intersection(focus.WORK) and any(
+                    not (root/f'r{i:02d}-{g}-{w}'/'result.json').exists()
+                    for i in range(1,c['rounds']+1) for g in gs for w in kinds if w in focus.WORK):
+                session_id=focus.baseline(root,c,original)
+                publish()
             for r in range(c['rounds']):
                 order=gs[r%len(gs):]+gs[:r%len(gs)]
                 if (r//len(gs))%2: order.reverse()
@@ -397,6 +453,8 @@ def execute(a,c,kinds,gs,root,publish):
                             elif kind in EXT_WORK:cmd=[sys.executable,str(BASE/'extension.py'),kind,str(duration),json.dumps(c.get('race_calibration',[])),json.dumps(c.get('schbench_calibration'))]
                             elif kind=='cyclic':cmd=['cyclictest','--quiet','--mlockall','--smp','--priority=80','--interval='+str(interval),'--distance=0','--default-system','--histogram=10000','-D',str(c['cyclic_duration'])]
                             elif kind=='hackbench':cmd=['hackbench','-s','512','-l',str(c.get('hackbench_loops',2000)),'-g','15','-f','25','-P']
+                            elif kind in focus.WORK:
+                                cmd=[sys.executable,'-I','-c',focus.RELAY,str(duration*3+30)]
                             elif kind in ('video','desktop'):
                                 user=os.environ['SUDO_USER']; uid=os.stat('/run/user/'+str(os.environ['SUDO_UID'])).st_uid
                                 prefix=['sudo','-u',user,'env','XDG_RUNTIME_DIR=/run/user/'+str(uid),'WAYLAND_DISPLAY='+c['wayland_display'],'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/'+str(uid)+'/bus']
@@ -414,14 +472,22 @@ def execute(a,c,kinds,gs,root,publish):
                                 nap_before=capture() if 'nap' in gs else {}
                                 if 'nap' in gs: dump(d/'nap-before.json',nap_before)
                                 try:
-                                    before,after,power,t0,t1,e0,e1 = measure(cmd,d,c['battery_sample_s'],row)
+                                    if kind in focus.WORK:
+                                        count=c['desktop_workers'][kind]
+                                        with focus.ready(c['wayland_display'],count,duration,d,c['focus_mode'],c['focus_interval'],c['focus_seed']+r,c['focus_gc']) as channel:
+                                            before,after,power,t0,t1,e0,e1 = measure(cmd,d,c['battery_sample_s'],row,channel)
+                                        row.update(focus.parse(read(d/'workload.txt'),count,duration,c['focus_mode'],c['focus_interval'],c['focus_seed']+r,c['focus_gc']))
+                                        row['desktop_session']=session_id
+                                        row['governor_position']=order.index(g)+1
+                                    else:
+                                        before,after,power,t0,t1,e0,e1 = measure(cmd,d,c['battery_sample_s'],row)
                                     if kind == 'cyclic':
                                         parse_cyclic(read(d/'workload.txt'),row)
                                 except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as e:
                                     idx=1
                                     while (d/f'attempt-{idx:03d}').exists(): idx+=1
                                     failed=d/f'attempt-{idx:03d}';failed.mkdir()
-                                    for filename in ('workload.txt','stderr.txt','turbostat.txt','background.json','nap-before.json'):
+                                    for filename in ('workload.txt','stderr.txt','desktop.log','turbostat.txt','background.json','nap-before.json'):
                                         if (d/filename).exists(): shutil.move(d/filename,failed/filename)
                                     dump(failed/'failure.json',{'error':str(e),'returncode':getattr(e,'returncode',None),'command':getattr(e,'cmd',cmd)})
                                     publish()
@@ -495,5 +561,5 @@ if __name__=='__main__':
     if len(sys.argv)>1 and sys.argv[1]=='worker':workload(sys.argv[2],float(sys.argv[3]),int(sys.argv[4]),int(sys.argv[5]))
     else:
         try: main()
-        except (OSError,ValueError,KeyError,RuntimeError,subprocess.CalledProcessError) as e:
+        except (OSError,ValueError,KeyError,RuntimeError,subprocess.SubprocessError) as e:
             print(f'hC-idlebench: {e}',file=sys.stderr);sys.exit(1)

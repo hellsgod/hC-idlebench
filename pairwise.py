@@ -15,14 +15,15 @@ STATES = ('Consistent lead', 'Within tolerance', 'Mixed', 'Reversal', 'Incomplet
 FIELDS = ('workload','metric','left','right','state','leader','outcomes','gaps','bands')
 
 
-def compare(metrics, method):
+def compare(metrics, method, *, desktop=False):
     groups = {}
     for r in metrics:
-        if r['scored'] and len(r['values']) >= 3:
+        selected = (r['workload'].startswith('desktop-') and r['metric'].endswith('_focus_median_ms')) if desktop else r['scored']
+        if selected and len(r['values']) >= 3:
             groups.setdefault((r['workload'],r['metric']),{})[r['governor']] = r['values']
     rows = []
     for (work,key), values in sorted(groups.items()):
-        direction = DIRECTION[work,key]
+        direction = -1 if desktop else DIRECTION[work,key]
         for a,b in combinations(sorted(values),2):
             gaps, bands, outcomes = [], [], []
             for x,y in zip(values[a],values[b],strict=True):
@@ -32,7 +33,7 @@ def compare(metrics, method):
                     outcomes.append('?')
                     continue
                 best = max(x,y) if direction > 0 else min(x,y)
-                band = tolerance(key,best,method)
+                band = .05*best if desktop else tolerance(key,best,method)
                 gap = direction * (x-y)
                 tied = abs(gap) <= band or math.isclose(abs(gap),band,rel_tol=1e-12)
                 gaps.append(gap)
@@ -56,20 +57,21 @@ def compare(metrics, method):
     return rows
 
 
-def write(rows, output):
-    with (output/'pairwise.csv').open('w',newline='') as f:
+def write(rows, output, filename='pairwise.csv'):
+    with (output/filename).open('w',newline='') as f:
         writer = csv.DictWriter(f,fieldnames=FIELDS)
         writer.writeheader()
         for row in rows:
             writer.writerow({k:json.dumps(v) if isinstance(v,list) else v for k,v in row.items()})
 
 
-def panel(data, labels):
-    rows = data['pairs']
+def panel(data, labels, *, desktop=False):
+    rows = data['desktop_pairs'] if desktop else data['pairs']
     if not rows:
         return ''
     unit = 'run median' if data['runs'] > 1 else 'round'
-    out = [f"<h3>Pairwise consistency · Method {data['method']}</h3>",
+    title = 'Desktop focus pairs · Diagnostic only · 5% band' if desktop else f"Pairwise consistency · Method {data['method']}"
+    out = [f'<h3>{title}</h3>',
            f'<p>Each comparison uses the better value of the pair to set the tolerance for each {unit}. '
            'A governor name marks a lead beyond tolerance. An equals sign marks a tie and ? indicates missing data. '
            'Mixed combines ties with one leader. A reversal means both governors led at least once.</p>',
