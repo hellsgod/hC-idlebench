@@ -12,6 +12,8 @@ COLORS=['#5684b8','#c18a32','#388d79','#9365b8','#bd6571']
 CSS="""*{box-sizing:border-box} :root{color-scheme:light dark;--bg:#f5f7fa;--panel:#fff;--ink:#202b38;--muted:#526273;--border:#dce2e9} @media(prefers-color-scheme:dark){:root{--bg:#15191f;--panel:#20262e;--ink:#e6edf5;--muted:#aab8c8;--border:#3c4653}} body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif} main{max-width:1050px;margin:auto;padding:28px 18px} header,section,details{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:20px;margin:0 0 18px} h1,h2,h3{line-height:1.2;margin:0 0 12px} h1{font-size:32px} h2{font-size:22px} h3{font-size:16px} p{margin:8px 0} .muted,small{color:var(--muted)} .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px} .tile{border:1px solid var(--border);border-radius:8px;padding:12px;min-width:0;overflow-wrap:anywhere} .barrow{display:grid;grid-template-columns:75px 1fr 100px;gap:8px;align-items:center;margin:5px 0} .track{background:var(--bg);height:17px;border-radius:4px;overflow:hidden} .fill{height:100%;border-radius:4px} .num{text-align:right;font-variant-numeric:tabular-nums} .metric{margin:15px 0;break-inside:avoid} .legend{display:flex;gap:15px;flex-wrap:wrap} .dot{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px} svg{width:100%;height:auto;color:var(--muted)} pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace} summary{cursor:pointer;font-weight:600} .warn{border-left:4px solid #c18a32;padding-left:12px} table{border-collapse:collapse;width:100%;font-size:13px} td,th{padding:6px;border-bottom:1px solid var(--border);text-align:left} .scroll{overflow-x:auto} @media print{:root{color-scheme:light;--bg:#fff;--panel:#fff;--ink:#111;--muted:#444;--border:#ccc} main{padding:0} section{break-inside:auto} .tile,.metric{break-inside:avoid} *{print-color-adjust:exact}} @media(max-width:480px){.barrow{grid-template-columns:55px 1fr 78px} main{padding:10px} section,header,details{padding:12px}}"""
 CSS += ".decision{padding:16px;margin-bottom:12px}.decision details{padding:10px;margin:12px 0 0}.decision summary{font-weight:600}.decision td,.decision th{white-space:nowrap;text-align:right}.decision :is(td,th):first-child{text-align:left}.decision h3{margin-bottom:6px}.decision .scroll{margin:8px 0}"
 
+CSS += ".stability details{padding:12px;margin:10px 0}.stability summary{font-weight:600}.stability .scroll{overflow-x:auto}.stability td,.stability th{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.stability tr>:nth-child(-n+3){text-align:left}.stability tbody tr:nth-child(odd){background:var(--bg)}"
+
 def decision_card(name, decision, n, method):
     scores, options, pairs = decision
     best = options[0]
@@ -61,19 +63,11 @@ def decision_card(name, decision, n, method):
     return ''.join(out) + '</div>'
 
 
-def generate(root, output=None, method=DEFAULT_METHOD):
-    root=Path(root); m,rows=load(root); cfg=m['config']; gs=m['governors']; n=cfg['rounds']
-    colors={g:dict(menu=COLORS[0],teo=COLORS[1],nap=COLORS[2]).get(g,COLORS[3+i%2]) for i,g in enumerate(gs)}
-    # Recompute with the same engine into a private temporary file; never overwrite historical TXT.
-    with tempfile.TemporaryDirectory() as tmp:
-        decisions = {}
-        rec=evaluate(root,method=method,decisions=decisions,output=Path(tmp)/'recommendation.txt').read_text()
-    lines=rec.splitlines(); out=[]
-    def add(s): out.append(s)
-    def section(title,subtitle=''):
-        add('<section><h2>'+esc(title)+'</h2>'+('<p class="muted">'+esc(subtitle)+'</p>' if subtitle else ''))
-    def end(): add('</section>')
-    def tile(k,v): return '<div class="tile"><small>'+esc(k)+'</small><div><strong>'+esc(v)+'</strong></div></div>'
+def governor_colors(gs):
+    return {g:dict(menu=COLORS[0],teo=COLORS[1],nap=COLORS[2]).get(g,COLORS[3+i%2]) for i,g in enumerate(gs)}
+
+
+def charts(gs, colors, add):
     def legend(): return '<div class="legend">'+''.join(f'<span><i class="dot" style="background:{colors[g]}"></i>{esc(g.upper())}</span>' for g in gs)+'</div>'
     def bars(label,vals,unit='',limit=None):
         valid=[v for v in vals.values() if finite(v) and v>=0]
@@ -84,6 +78,39 @@ def generate(root, output=None, method=DEFAULT_METHOD):
             v=vals.get(g); ok=finite(v) and v>=0
             add(f'<div class="barrow"><span>{esc(g.upper())}</span><div class="track">'+(f'<div class="fill" style="background:{colors[g]};width:{min(100,100*v/scale):.4f}%"></div>' if ok else '')+'</div><span class="num">'+(esc((f'{v:.2f}' if limit==100 and not unit else f'{v:.4g} {unit}'.strip())) if ok else '—')+'</span></div>')
         add('</div>')
+    return legend, bars
+
+
+def overall_panel(scores, method, rounds):
+    if not scores:
+        return ''
+    gs = list(next(iter(scores.values())))
+    out = ['<section><h2>Overall scores</h2>']
+    if rounds < 3:
+        out.append('<p class="warn">Preliminary scores · Fewer than three rounds.</p>')
+    out.append(f'<p class="muted">Method {method} · Higher scores are better on a 0–100 scale. '
+               'The point totals use the median of each metric. A small lead may fall within tolerance.</p>')
+    legend, bars = charts(gs, governor_colors(gs), out.append)
+    out.append(legend())
+    for name, values in scores.items():
+        bars(name, values, '', 100)
+    return ''.join(out) + '</section>'
+
+
+def generate(root, output=None, method=DEFAULT_METHOD):
+    root=Path(root); m,rows=load(root); cfg=m['config']; gs=m['governors']; n=cfg['rounds']
+    colors=governor_colors(gs)
+    # Recompute with the same engine into a private temporary file; never overwrite historical TXT.
+    with tempfile.TemporaryDirectory() as tmp:
+        decisions, round_scores = {}, {}
+        rec=evaluate(root,method=method,decisions=decisions,round_scores=round_scores,output=Path(tmp)/'recommendation.txt').read_text()
+    lines=rec.splitlines(); out=[]
+    def add(s): out.append(s)
+    def section(title,subtitle=''):
+        add('<section><h2>'+esc(title)+'</h2>'+('<p class="muted">'+esc(subtitle)+'</p>' if subtitle else ''))
+    def end(): add('</section>')
+    def tile(k,v): return '<div class="tile"><small>'+esc(k)+'</small><div><strong>'+esc(v)+'</strong></div></div>'
+    legend, bars = charts(gs, colors, add)
     def med(w,k):
         return {g:statistics.median(v) for g in gs if (v:=[r[k] for r in rows if r.get('governor')==g and r.get('workload')==w and finite(r.get(k))])}
     def trend(title,key,unit):
@@ -124,11 +151,9 @@ def generate(root, output=None, method=DEFAULT_METHOD):
         add('<p class="warn">'+esc(lines[ix] if ix is not None else 'No recommendation available.')+'</p>')
         if ix is not None and lines[ix+1:]:add('<details><summary>Why no recommendation?</summary><pre>'+esc('\\n'.join(lines[ix+1:]))+'</pre></details>')
     end()
-    if scores:
-        section('Overall scores','0–100 heuristic points; higher is better. Not statistical confidence.')
-        add(legend())
-        for name,v in scores.items():bars(name,v,'',100)
-        end()
+    add(overall_panel(scores,method,n))
+    from repeatability import round_panel, round_summary
+    add(round_panel(round_summary(round_scores),method))
     if 'Governor characteristics' in lines:
         section('Governor characteristics','Differences must persist across at least three paired rounds.')
         add('<div class="grid">')
@@ -162,6 +187,11 @@ def generate(root, output=None, method=DEFAULT_METHOD):
         end()
     section('Measurement stability','Idle measurements across repetitions; lower CPU activity generally indicates a quieter baseline.')
     add(legend());trend('Idle package power','ts_PkgWatt','W');trend('Idle CPU busy','ts_Busy%','%');end()
+    from stability import analyse, panel
+    try:
+        add(panel(analyse([root],method,include_rounds=False)))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        add('<p class="warn">Metric stability unavailable · '+esc(exc)+'</p>')
     section('Data quality')
     if m.get('public_export'):add('<p class="muted">Reduced public export: raw logs and background diagnostics omitted.</p>')
     add('<p>'+esc(f'{len(actual & expected)} of {len(expected)} planned measurements completed.')+'</p>')
@@ -190,7 +220,7 @@ def generate(root, output=None, method=DEFAULT_METHOD):
     for name in ('summary.txt','summary-full.txt'):
         f=root/name
         if f.exists():add('<details><summary>'+esc(name)+'</summary><pre>'+esc(f.read_text())+'</pre></details>')
-    add('<p class="muted">CPU package energy is not total system energy or battery life. C-state counters are diagnostic, not scored. Report generated by hC-idlebench v1.2.0.</p>')
+    add('<p class="muted">CPU package energy is not total system energy or battery life. C-state counters are diagnostic, not scored. Report generated by hC-idlebench v1.3.0.</p>')
     dest=Path(output) if output else root/'report.html'
     document='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>hC-idlebench report</title><style>'+CSS+'</style></head><body><main>'+''.join(out)+'</main></body></html>'
     with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=dest.parent,delete=False) as f:

@@ -9,9 +9,14 @@ NAMES=['Idle efficiency','Mixed efficiency','Wakeup latency','Responsiveness und
 CY=['cyclic-1000','cyclic-5000']
 CORE=['idle','periodic','random',*CY,'schbench-0','schbench-75','race-to-idle']
 SETS={p:CORE.copy() for p in ('quick','standard','extended')}
+def metric_groups(required):
+    sch=[w for w in required if w.startswith('schbench-') and w!='schbench-0']
+    # Equal weighting of workload families; each tuple is (workload, metric, direction).
+    return [[[('idle','ts_PkgWatt',-1)]], [[(w,'Pkg_J_per_million_hashes',-1) for w in ('periodic','random','race-to-idle')],[(w,'ts_PkgWatt',-1) for w in CY]], [[(w,k,-1) for w in CY for k in ('cyclic_p99_us','cyclic_p99.9_us')],[('schbench-0',k,-1) for k in ('schbench_wakeup_p99_us','schbench_wakeup_p99.9_us')]], [[(w,k,-1) for w in sch for k in ('schbench_wakeup_p99_us','schbench_wakeup_p99.9_us')],[(w,k,-1) for w in sch for k in ('schbench_request_p99_us','schbench_request_p99.9_us')],[(w,'schbench_average_rps',1) for w in sch]], [[(w,'hashes_per_s',1) for w in sch]]]
+
 def load(root):
     return json.loads((root/'manifest.json').read_text()),[json.loads(p.read_text()) for p in root.glob('r*/result.json')]
-def evaluate(root, extension=None, output=None, method=DEFAULT_METHOD, *, decisions=None):
+def evaluate(root, extension=None, output=None, method=DEFAULT_METHOD, *, decisions=None, round_scores=None):
     if method not in METHODS: raise ValueError("Unknown scoring method")
     root=Path(root); m,rows=load(root); sources=[(root,m,rows)]; issues=[]; notes=[]
     if extension:
@@ -57,9 +62,7 @@ def evaluate(root, extension=None, output=None, method=DEFAULT_METHOD, *, decisi
             rr=[index.get((g,w,i)) for g in gs]
             if any(r is None for r in rr):issues.append(f'Missing measurement: {w} round {i}');continue
             if w in ('periodic','random','race-to-idle') and (len({(r.get('hash_operations'),r.get('schedule_sha256')) for r in rr})!=1 or not all(r.get('schedule_sha256') for r in rr)):issues.append(f'Work mismatch: {w} round {i}')
-    sch=[w for w in required if w.startswith('schbench-') and w!='schbench-0']
-    # Equal weighting of workload families; each tuple is (workload, metric, direction).
-    groups=[[[('idle','ts_PkgWatt',-1)]], [[(w,'Pkg_J_per_million_hashes',-1) for w in ('periodic','random','race-to-idle')],[(w,'ts_PkgWatt',-1) for w in CY]], [[(w,k,-1) for w in CY for k in ('cyclic_p99_us','cyclic_p99.9_us')],[('schbench-0',k,-1) for k in ('schbench_wakeup_p99_us','schbench_wakeup_p99.9_us')]], [[(w,k,-1) for w in sch for k in ('schbench_wakeup_p99_us','schbench_wakeup_p99.9_us')],[(w,k,-1) for w in sch for k in ('schbench_request_p99_us','schbench_request_p99.9_us')],[(w,'schbench_average_rps',1) for w in sch]], [[(w,'hashes_per_s',1) for w in sch]]]
+    groups=metric_groups(required)
     for group in groups:
         for family in group:
             for w,k,d in family:
@@ -105,6 +108,8 @@ def evaluate(root, extension=None, output=None, method=DEFAULT_METHOD, *, decisi
             if method == 4 and n >= 3:
                 details.append(f'{best} vs {g} · lead {lead:.2f}, MAD {margin-2:.2f}, '
                                f'required lead > {margin:.2f}, smallest round gap {min(gaps):.2f}')
+        if round_scores is not None and n >= 3 and profile in ('standard','extended'):
+            round_scores[name] = [{g:total(r[g]) for g in gs} for r in rounds]
         if decisions is not None:
             decisions[name] = (s, alternatives, comparisons)
         lines+=['',name+': '+', '.join(f'{g} {s[g]:.2f}' for g in order)]

@@ -4,7 +4,7 @@ import math, threading, fcntl, re, argparse, csv, json, os, pathlib, random, sig
 P=pathlib.Path
 SYS=P('/sys/devices/system/cpu/cpuidle'); GOV=SYS/'current_governor'
 BASE=P(__file__).resolve().parent
-VERSION='1.2.0'
+VERSION='1.3.0'
 
 def read(p): return p.read_text().strip()
 def writegov(g):
@@ -126,7 +126,7 @@ def parse_cyclic(log, row):
     row['cyclic_overflow'] = overflow
     if overflow:
         row['warnings'] = '; '.join(filter(None,[row.get('warnings'),f'Cyclictest histogram overflow: {overflow}']))
-    for q in (50,95,99,99.9):
+    for q in (50,90,95,99,99.9):
         acc = 0
         for latency,n in hist:
             acc += n
@@ -224,11 +224,53 @@ def estimate(c,gs,kinds):
     return len(gs)*c['rounds']*sum(duration_for(c,k)+c['warmup']+c['rest']+1 for k in kinds)
 def expanded(c):
     return [x for k in c['workloads'] for x in ([f'cyclic-{i}' for i in c['cyclic_intervals']] if k=='cyclic' else [k])]
+def binary_hashes(required):
+    binaries = {name:shutil.which(name) for name in required}
+    binaries['python'] = sys.executable
+    result = {}
+    for name,path in binaries.items():
+        if not path:
+            raise RuntimeError('Missing executable: '+name)
+        with open(path,'rb') as f:
+            result[name] = hashlib.file_digest(f,'sha256').hexdigest()
+    return result
+
+
+def reuse_calibration(source, current):
+    """Import only validated calibration data, never commands or paths."""
+    from validation import validate
+    saved = json.loads(read(P(source)/'manifest.json'))
+    if saved.get('public_export'):
+        raise ValueError('Calibration requires a local raw run')
+    for key in ('version','cpu','kernel','driver','cmdline','states','power_policy',
+                'nap','original_governor','governors','system_battery','binary_sha256'):
+        if key not in saved or saved[key]!=current[key]:
+            raise ValueError('Calibration source differs in '+key)
+    ignored = {'schbench_calibration','race_calibration','reference'}
+    def setup(config):
+        return {k:v for k,v in config.items() if k not in ignored}
+    old = saved['config']
+    if setup(old)!=setup(current['config']):
+        raise ValueError('Calibration requires matching benchmark settings')
+    cfg = current['config'].copy()
+    if 'race-to-idle' in cfg['workloads']:
+        cfg['race_calibration'] = old.get('race_calibration')
+    if any(w.startswith('schbench-') for w in cfg['workloads']):
+        cfg['schbench_calibration'] = old.get('schbench_calibration')
+    validate(cfg,PROFILES,WORK+EXT_WORK+['video','desktop'],True)
+    if 'schbench_calibration' in cfg and not cfg['schbench_calibration']['target_met']:
+        raise ValueError('Source schbench calibration outside target')
+    return cfg
+
+
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--config',default=str(BASE/'config.json'));ap.add_argument('--output');ap.add_argument('--resume',action='store_true');ap.add_argument('--quick',action='store_true');ap.add_argument('--profile',choices=PROFILES);ap.add_argument('--governors');ap.add_argument('--workloads');ap.add_argument('--runs',type=int);ap.add_argument('--reference');ap.add_argument('--estimate',action='store_true');ap.add_argument('--tui',action='store_true');ap.add_argument('--no-inhibit',action='store_true');a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--config',default=str(BASE/'config.json'));ap.add_argument('--output');ap.add_argument('--resume',action='store_true');ap.add_argument('--quick',action='store_true');ap.add_argument('--profile',choices=PROFILES);ap.add_argument('--governors');ap.add_argument('--workloads');ap.add_argument('--runs',type=int);ap.add_argument('--reference');ap.add_argument('--estimate',action='store_true');ap.add_argument('--tui',action='store_true');ap.add_argument('--no-inhibit',action='store_true')
+    ap.add_argument('--calibration-from',metavar='RUN',help='Reuse validated race work and schbench thread settings from a matching raw run')
+    a=ap.parse_args()
+    if a.calibration_from and (a.resume or a.tui):
+        ap.error('Use --calibration-from with a new CLI run')
     if sys.version_info < (3,12): ap.error('Python 3.12 or newer required')
     if a.tui or len(sys.argv)==1:
-        if not (SYS/'available_governors').is_file() or not GOV.is_file(): ap.error('CPUIdle governor interface unavailable')
         from tui import launch
         return launch()
     if not a.output: ap.error('--output required in CLI mode')
@@ -285,6 +327,7 @@ def execute(a,c,kinds,gs,root,publish):
     if 'video' in kinds and not P(c['video']).is_file(): raise RuntimeError('Set video to a local file')
     if 'desktop' in kinds and not c['desktop_command']: raise RuntimeError('Set desktop_command')
     if any(k in kinds for k in ('video','desktop')) and not os.environ.get('SUDO_USER'): raise RuntimeError('GUI workloads require sudo from desktop user')
+    hashes = binary_hashes(required)
     from activity import preflight
     print('Preflight: sampling background activity for 30 seconds...',flush=True)
     while True:
@@ -299,12 +342,20 @@ def execute(a,c,kinds,gs,root,publish):
         if choice=='c':break
         raise SystemExit('Preflight aborted')
     original=read(GOV)
-    if 'race-to-idle' in kinds and not a.resume:
-        c['race_calibration']=calibrate()
-    if any(k.startswith('schbench-') for k in kinds) and not a.resume:
-        c['schbench_calibration']=calibrate_schbench()
-        print('Schbench calibration:',c['schbench_calibration'],flush=True)
-    meta={'scoring_method':DEFAULT_METHOD,'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':VERSION,'original_governor':original,**metadata()}
+    meta={'binary_sha256':hashes,'scoring_method':DEFAULT_METHOD,'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':VERSION,'original_governor':original,**metadata()}
+    if not a.resume:
+        source = a.calibration_from
+        if source:
+            c.update(reuse_calibration(source,meta))
+            print('Using saved calibration. Checking schbench load if selected.',flush=True)
+        if 'race-to-idle' in kinds and not source:
+            c['race_calibration']=calibrate()
+        if any(k.startswith('schbench-') for k in kinds):
+            threads = int(c['schbench_calibration']['args'][3]) if source else None
+            c['schbench_calibration']=calibrate_schbench(threads)
+            if source and not c['schbench_calibration']['target_met']:
+                raise ValueError('Saved schbench settings outside target on this run. Check background activity.')
+            print('Schbench calibration:',c['schbench_calibration'],flush=True)
     if (root/'manifest.json').exists():
         if not a.resume or json.loads(read(root/'manifest.json'))!=meta: raise RuntimeError('Existing run: use --resume with identical configuration and kernel')
     else:

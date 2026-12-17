@@ -31,13 +31,14 @@ def parse_schbench(log):
     out['schbench_percentiles_parsed']=int(all(f'schbench_{g}_p99_us' in out for g in ('wakeup','request')))
     return out
 
-def calibrate_schbench():
+def calibrate_schbench(fixed_threads=None):
     # Measure actual system busy time, not the requested worker count.
     def cpu():
         v=list(map(int,open('/proc/stat').readline().split()[1:9])); return sum(v),v[3]+v[4]
     cpus=len(os.sched_getaffinity(0)); trials=[]
     # -m/-t are supported by the existing benchmark. Limit concurrency first.
-    for threads in sorted({1,max(1,cpus//16),max(1,cpus//8),max(1,cpus//4)}):
+    candidates = [fixed_threads] if fixed_threads else sorted({1,max(1,cpus//16),max(1,cpus//8),max(1,cpus//4)})
+    for threads in candidates:
         for messages in (1,):
             args=['-m',str(messages),'-t',str(threads)]
             a,b=cpu(); subprocess.run(['schbench',*args,'-r','5'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=20); c,d=cpu()

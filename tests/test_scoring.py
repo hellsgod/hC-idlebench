@@ -100,3 +100,74 @@ class ScoringTests(unittest.TestCase):
         doc=generate(self.make_run([1])).read_text()
         self.assertIn('Preliminary alternatives',doc)
         self.assertNotIn('Scoring details',doc)
+
+    def test_round_rankings(self):
+        from repeatability import round_summary
+        a=dict(teo=99,menu=98,nap=97)
+        b=dict(teo=99,menu=97,nap=98)
+        p=round_summary({'Balanced':[a,b,a]})['Balanced']
+        self.assertTrue(p['same_leaders'])
+        self.assertFalse(p['same_order'])
+        self.assertEqual(p['first_counts'],{'TEO':3})
+        self.assertEqual(p['rounds'][0]['deficits'],dict(teo=0,menu=1,nap=2))
+
+    def test_round_ties_and_precision(self):
+        from repeatability import round_summary
+        p=round_summary({'Efficiency':[dict(menu=90,teo=v) for v in (90,90.001,89.999)]})['Efficiency']
+        self.assertEqual(p['first_counts'],{'MENU = TEO':1,'TEO':1,'MENU':1})
+        self.assertEqual(p['rounds'][0]['gap'],0)
+        self.assertFalse(p['same_leaders'])
+
+    def test_round_consistency_exports(self):
+        import csv,stability
+        for profile,n in [('standard',3),('extended',5)]:
+            root=self.make_run([2]*n)
+            path=root/'manifest.json'
+            m=json.loads(path.read_text())
+            m.update(version='test')
+            m['config']['profile']=profile
+            path.write_text(json.dumps(m))
+            for method in (3,4):
+                data=stability.analyse([root],method)
+                stability.write(data,root/'out')
+                with (root/'out/round-scores.csv').open() as f:
+                    self.assertEqual(len(list(csv.DictReader(f))),n*6)
+                self.assertEqual(data['round_consistency']['Balanced']['first_counts'],{'TEO':n})
+                self.assertEqual(generate(root,method=method).read_text().count('Round consistency'),1)
+                self.assertIn('Round consistency',(root/'out/stability.html').read_text())
+
+    def test_round_limits(self):
+        for n in (1,2):
+            self.assertNotIn('Round consistency',generate(self.make_run([2]*n)).read_text())
+        root=self.make_run([2]*3)
+        (root/'r01-menu-idle/result.json').unlink()
+        self.assertNotIn('Round consistency',generate(root).read_text())
+
+    def test_round_lead_without_recommendation(self):
+        root=self.make_run([1.03]*3)
+        scores,decisions={},{}
+        evaluate(root,round_scores=scores,decisions=decisions)
+        self.assertTrue(all(row['teo']>row['menu'] for row in scores['Balanced']))
+        self.assertEqual(len(decisions['Balanced'][1]),2)
+
+    def test_standalone_overall_matches_full(self):
+        import stability
+        for n,profile in [(1,'quick'),(3,'standard'),(5,'extended')]:
+            root=self.make_run([2]*n)
+            path=root/'manifest.json'
+            m=json.loads(path.read_text())
+            m.update(version='test')
+            m['config']['profile']=profile
+            path.write_text(json.dumps(m))
+            for method in (3,4):
+                stability.write(stability.analyse([root],method),root/'out')
+                self.assertFalse((root/'out/index.html').exists())
+                doc=(root/'out/stability.html').read_text()
+                full=generate(root,method=method).read_text()
+                for text in (doc,full):
+                    self.assertEqual(text.count('<h2>Overall scores</h2>'),1)
+                    self.assertEqual('Preliminary scores' in text,n<3)
+                block=doc.split('<h2>Overall scores</h2>')[1].split('</section>')[0]
+                self.assertIn(block,full)
+                if n>=3:
+                    self.assertLess(doc.index('Overall scores'),doc.index('Round consistency'))

@@ -9,7 +9,7 @@ A standalone Linux CPU idle governor benchmark for exploring the trade-offs betw
 - Keyboard-driven TUI and CLI; automatic detection of available governors.
 - Repeated workloads, rotating governor order, raw measurements and CSV summaries.
 - Efficiency, Balanced and Responsive recommendations; no forced winner.
-- Offline HTML reports with technical diagnostics.
+- Offline HTML reports with per-metric stability checks and A/A comparisons in the TUI and CLI.
 - Preflight background activity checks and sustained background activity diagnostics.
 - Read-only NAP configuration detection, consistency checks and per-measurement diagnostics.
 - Automatic workload retry, resume and inhibitor cleanup logging.
@@ -117,11 +117,68 @@ Scores use the median for each metric. Values within the tolerance of the best r
 
 A clear recommendation requires a lead of more than two points over each alternative in every paired round and overall. With three or more rounds, Method 4 also accounts for variation in the lead. For each competitor, it takes the median absolute deviation (MAD) of the signed round score gaps and adds it to the two-point threshold for the overall lead. For example, a MAD of 1.5 points requires an overall lead above 3.5 points. This changes only the recommendation. The scores keep their original weights.
 
+For Standard and Extended runs with at least three complete, scorable rounds, **Round consistency** follows the overall scores. Read across a priority to see who led each round. A shared first place counts as one tied outcome. Expand **Scores and gaps** to check how often each full ranking occurred, the individual scores and the distance between first and second. Rankings use unrounded values, so two displayed scores can look identical. Even a 5/5 leader can fall short of the recommendation margin.
+
 Open **Scoring details** under a priority in the HTML report to see which comparisons passed the overall and per-round checks. A negative round gap means the other governor led in that round. Runs with fewer than three repetitions show preliminary results without a scoring table. Missing metrics and quality failures can prevent scoring. These are descriptive heuristics, not statistical confidence intervals. C-state counters are diagnostic, not scored. Package energy is not total system energy or battery life.
 
 Raw per-measurement data, summary.txt, summary-full.txt, recommendation.txt, diagnostics.txt and results.csv remain available. Failed workload attempts are archived separately and retried once. The background monitor samples process activity outside the measurement window and provides diagnostics for sustained background activity.
 
 When started through sudo, hC-idlebench copies new and changed files to the output directory after each measurement and makes a full copy on exit. Let the runner finish before archiving the results.
+
+### Comparing independent runs
+
+For an A/A check, benchmark the same machine three times under the same conditions. Use fresh output directories and keep the kernel, power source, governor order, NAP settings and background activity constant. The first run sets the work amounts for the other two.
+
+In the TUI, start the first **New benchmark** with **Calibration** set to **Automatic**. For the next two runs, choose the same settings and select the first run under **Calibration**. Start each run separately. The runner validates compatibility at launch.
+
+Choose **Stability analysis → Compare independent runs (A/A)**. Select the runs from oldest to newest with Space or Enter. The numbers show their analysis order. Choose **Continue**, then the scoring method. Read the summary in the terminal or open the HTML report. **Saved analyses** reopens reports under `reports/`. Analysis runs as your desktop user and works without a CPUIdle interface. Place each extracted run directly under `results/` with its own `manifest.json`.
+
+The equivalent CLI sequence is
+
+```sh
+sudo ./idlebench.py --profile quick --output results/quick-aa-1 &&
+sudo ./idlebench.py --profile quick --calibration-from results/quick-aa-1 --output results/quick-aa-2 &&
+sudo ./idlebench.py --profile quick --calibration-from results/quick-aa-1 --output results/quick-aa-3 &&
+python3 stability.py results/quick-aa-1 results/quick-aa-2 results/quick-aa-3 --output reports/quick-aa
+```
+
+Use `--calibration-from` only with your own trusted raw run from the same runner version. It reuses the race-to-idle operation counts and schbench thread settings. A five-second schbench check confirms the saved settings still reach the 10–20% system busy target. If the check fails, inspect background activity before trying again with a fresh output directory. Resume interrupted measurements with `--resume` alone and the saved output directory.
+
+The runner records SHA-256 hashes for the Python interpreter, turbostat and selected benchmark tools (cyclictest, schbench, hackbench or mpv). A/A checks these hashes even when a tool lacks a version flag. They cover the executables at startup. Shared libraries, custom desktop commands and input media remain outside this check. Older runs without hashes use recorded tool output with a warning.
+
+Open `reports/quick-aa/stability.html` to compare numerical rankings and recommendation sets separately. A tie shares a rank. Swapping first and second place can leave the same alternatives within tolerance. Quick results stay preliminary even across three runs. The report recomputes each full score using Method 4 by default. Add `--method 3` for historical scoring. If work differs, the report separates full scores from the narrower metric comparison. The original results stay unchanged.
+
+### Measurement stability
+
+Choose **Stability analysis → Within one run** to inspect repeated rounds. The terminal summary and HTML report show the round rankings for a scorable Standard or Extended run. The standalone analysis also saves full-precision scores and gaps to first place in `round-scores.csv` and `round_consistency` in `stability.json`. A/A analyses compare independent runs separately. The HTML report shows variation by governor, workload and metric. Open **View results** to regenerate a report for a saved run. For standalone HTML, CSV and JSON output, run the following commands as an ordinary user. Use a separate output directory for each analysis.
+
+```sh
+# Compare rounds in a single Standard or Extended run
+python3 stability.py results/extended --output reports/extended
+
+# Compare three independent runs of the same setup in chronological order
+python3 stability.py results/quick-1 results/quick-2 results/quick-3 --output reports/aa
+```
+
+Open `stability.html` in the output directory. For a single scorable run, **Overall scores** uses the same scoring method and charts as the full benchmark report (`report.html`). Runs with fewer than three rounds are marked preliminary. A/A reports show scores for each run separately. The TUI can still open older analyses saved as `index.html`. The **Role** column distinguishes direct score inputs from diagnostic values. Quality checks can still use diagnostic values. `scores.csv` contains the per-run results for A/A comparisons with complete scores. `cyclic-thresholds.csv` shows counts and percentages strictly above 2, 5, 10, 20, 50, 100, 250, 500 and 1000 µs for each available cyclictest histogram. Each measurement pools all CPU columns. Thresholds overlap, so their percentages do not add up to 100%. Missing or overflowed histograms are omitted. Files without applicable data contain only column headings.
+
+`stability.csv` and `stability.json` contain the ordered observations, median, median absolute deviation (MAD), range and thresholds. The report uses recorded percentiles (p50, p90, p95, p99 and p99.9 where available). Older cyclictest results can lack p90 and schbench can omit p95. Temperature uses turbostat package temperature when available, otherwise the post-workload Tctl or Package 0 sensor. Compare like sensors only.
+
+**Pairwise consistency** compares each pair of governors on each available score input. It needs at least three rounds or three independent runs. The selected method sets the tolerance using the better value in the pair for each observation. A consistent lead means the same governor exceeded tolerance every time. Within tolerance means every observation tied. Mixed means one governor led some of the time and tied otherwise. A reversal means each governor led at least once. Missing observations make a comparison incomplete. In `pairwise.csv` and the JSON pairs, a positive gap favours the left governor. These comparisons never change the scores.
+
+A fixed governor order in repeated Quick runs can make drift look like a consistent advantage. A repeatable wakeup advantage may have little effect on request latency. Check application performance separately before changing defaults.
+
+One run shows variation across its rounds. A/A uses one median per independent run and reports within-run variation separately. A Quick run alone is insufficient. For A/A, use at least three full raw result directories from the same machine with matching runner, kernel, power settings, governor order, workloads and durations. Keep the actual tool builds and environment constant. Recorded metadata cannot prove hardware identity or independence. Copies with identical measurement data, missing measurements and incompatible controls are rejected. Differing work schedules exclude the affected workload, which can happen after race-to-idle recalibration.
+
+The following provisional rules are diagnostic only. They never change scores or recommendations.
+
+- **Variable** means the MAD exceeds one band around the median.
+- **Review** means the range exceeds two bands even though the MAD stays within one band. Check individual rounds for spikes.
+- **Low spread** means neither limit was exceeded. **Incomplete** marks missing values and **Insufficient** means fewer than three complete observations.
+- Bands use Method 4 tolerances regardless of report method. Temperature uses 3 °C and CPU busy uses the larger of 0.1 percentage points and 5% of the median.
+- Rising and falling flags require a monotonic sequence spanning more than one band. Equal adjacent values are allowed. These flags describe observation order and cannot establish thermal causation. Random workloads also vary by seed between rounds.
+
+Repeatability alone cannot establish whether a synthetic result translates into better application performance.
 
 ### Measurement timing
 
@@ -163,7 +220,7 @@ GPL-3.0-only; see LICENSE. External benchmark tools are separate projects with t
 
 ## Example reports
 
-Explore real benchmark results directly in your browser. No download or installation required.
+Reduced public reports from development and release-candidate runs (download and open locally):
 
 | Hardware | Architecture | Profile | Report |
 |---|---|---|---|
