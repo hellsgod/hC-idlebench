@@ -5,6 +5,9 @@ import argparse
 import pairwise
 import desktop_drift as drift
 import desktop as focus
+import desktop_light as light
+import everyday as daily
+import multitasking as background
 import csv
 import hashlib
 import html
@@ -40,7 +43,7 @@ def numeric(x):
 
 
 def band(metric, center):
-    if metric in focus.FOCUS:
+    if metric in focus.FOCUS or metric in light.METRICS or metric in daily.METRICS or metric in background.METRICS:
         return .05*center
     if metric in TEMP:
         return 3
@@ -114,6 +117,7 @@ def collect(root):
         fingerprint.update(json.dumps(r,sort_keys=True).encode())
         if not manifest.get('public_export') and not numeric(r.get('ts_PkgTmp')):
             r.update(temperature(path.with_name('thermal.json')))
+        light.enrich(r,path.parent)
         rows[key] = r
         if key[1].startswith('schbench-'):
             target = int(key[1].rsplit('-',1)[1])
@@ -168,6 +172,12 @@ def controls(root, manifest):
     hashes = manifest.get('binary_sha256')
     if hashes is not None:
         needed = {'python','turbostat'}
+        if set(light.WORKS).intersection(cfg['workloads']):
+            needed.update(light.TOOLS)
+            if set(light.BROWSER_WORKS).intersection(cfg['workloads']):
+                needed.add(cfg.get('everyday_browser'))
+                if manifest['version']=='1.6.0-rc1':
+                    needed.add('dbus-run-session')
         if set(cfg['workloads']).intersection(focus.WORK):
             needed.update(focus.APPS)
         if any(w.startswith('schbench-') for w in cfg['workloads']):
@@ -181,7 +191,7 @@ def controls(root, manifest):
         if not isinstance(hashes,dict) or not needed.issubset(hashes) or any(
             not isinstance(h,str) or len(h)!=64 or set(h)-set('0123456789abcdef') for h in hashes.values()):
             raise ValueError('Missing or invalid tool hashes')
-    elif manifest['version'] in ('1.3.0-rc2','1.3.0-rc3','1.3.0-rc4','1.3.0-rc5','1.3.0','1.4.0-rc1','1.4.0-rc2','1.4.0-rc3','1.4.0-rc4','1.4.0-rc5','1.4.0-rc6','1.4.0-rc7','1.4.0-rc8','1.4.0-rc9','1.4.0'):
+    elif manifest['version'] in ('1.3.0-rc2','1.3.0-rc3','1.3.0-rc4','1.3.0-rc5','1.3.0','1.4.0-rc1','1.4.0-rc2','1.4.0-rc3','1.4.0-rc4','1.4.0-rc5','1.4.0-rc6','1.4.0-rc7','1.4.0-rc8','1.4.0-rc9','1.4.0','1.5.0-rc1','1.5.0-rc2','1.5.0-rc3','1.5.0-rc4','1.5.0','1.6.0-rc1','1.6.0-rc2','1.6.0-rc3','1.6.0-rc4','1.6.0-rc5','1.6.0-rc6','1.6.0','1.7.0-rc1','1.7.0-rc2','1.7.0-rc3','1.7.0'):
         raise ValueError('Missing tool hashes')
     out['binary_sha256'] = hashes
     out['tools'] = None if hashes else read(root/'tool-versions.json')
@@ -233,6 +243,9 @@ def analyse(roots, method=DEFAULT_METHOD, *, include_rounds=True):
         notes.append('Desktop focus metrics use a provisional 5% spread band. They do not change scores. Focus confirmation excludes display presentation.')
     if not multi and 'random' in cfg['workloads']:
         notes.append('Random uses a different seed per round. Its spread includes changes in the scheduled work.')
+    if set(light.WORKS).intersection(cfg['workloads']):
+        label='Desktop sessions use' if set(light.BROWSER_WORKS).intersection(cfg['workloads']) else 'Desktop Light uses'
+        notes.append(label+' a provisional 5% spread band. KWin activation excludes frame presentation. Phase power includes background work.')
     scored = rep.inputs(cfg.get('profile','standard'))
     excluded = []
     results = []
@@ -251,6 +264,11 @@ def analyse(roots, method=DEFAULT_METHOD, *, include_rounds=True):
             groups = [[rows.get((gov,work,i),{}) for i in range(1,rounds+1)] for _,rows,*_ in runs]
             peers = [r for _,rows,*_ in runs for (_,w,_),r in rows.items() if w == work]
             keys = METRICS.intersection(set().union(*(r.keys() for r in peers)))
+            if work in light.WORKS:
+                available=set().union(*(r.keys() for r in peers))
+                keys.update((light.METRICS|daily.METRICS|background.METRICS|{'Pkg_energy_J','ts_SysWatt','Sys_energy_J'}) & available)
+                if gov!='nap':
+                    keys.discard('light_prewake_delta')
             if work in focus.WORK:
                 keys.update(focus.FOCUS)
                 keys.add('Pkg_energy_J')
@@ -279,7 +297,7 @@ def analyse(roots, method=DEFAULT_METHOD, *, include_rounds=True):
     if expected>len(distributions):
         notes.append(f'{expected-len(distributions)} cyclictest histogram(s) unavailable, inconsistent or overflowed. Thresholds omitted for those measurements.')
     round_scores, decisions = {}, {}
-    if include_rounds and not multi and set(cfg['workloads']).difference(focus.WORK) and cfg.get('profile','standard') in rep.SETS:
+    if include_rounds and not multi and set(cfg['workloads']).difference(focus.WORK+light.WORKS) and cfg.get('profile','standard') in rep.SETS:
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             rep.evaluate(roots[0],method=method,output=Path(tmp)/'scores.txt',round_scores=round_scores,decisions=decisions)

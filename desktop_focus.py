@@ -132,8 +132,8 @@ class Desktop:
         waiter,self.waiter = self.waiter,None
         waiter.return_value(self.GLib.Variant('(s)',(value,)))
 
-    def wait_result(self):
-        timer = self.GLib.timeout_source_new(2000)
+    def wait_result(self,timeout_ms=2000):
+        timer = self.GLib.timeout_source_new(timeout_ms)
         timer.set_callback(lambda *_: (self.loop.quit(), False)[1])
         timer.attach(None)
         try:
@@ -159,7 +159,7 @@ class Desktop:
             yield
             return
         start = time.monotonic_ns()
-        path = self.load(PERSISTENT.replace('SERVICE',json.dumps(self.service)))
+        path = self.load(getattr(self,'program',PERSISTENT).replace('SERVICE',json.dumps(self.service)))
         try:
             self.pending,self.result = 0,None
             self.call(self.owner,path,'org.kde.kwin.Script','run')

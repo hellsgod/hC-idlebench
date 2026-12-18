@@ -2,6 +2,9 @@
 """Keyboard-driven setup; no curses activity during measurement."""
 from dataclasses import dataclass, field
 import desktop as focus
+import desktop_light as light
+import everyday as daily
+import multitasking as multi
 import curses, subprocess, sys, json, time, os
 from idlebench import BASE, SYS, GOV, WORK, EXT_WORK, PROFILE_WORK, PROFILES, read, estimate, VERSION
 
@@ -218,7 +221,7 @@ class DesktopOptions:
         return f'{levels}% · {self.mode} · {self.interval} · GC {self.gc}'
 
 
-def desktop_check(screen,cfg,opts):
+def desktop_check(screen,cfg,opts,backend=None,browser=None,toolkit=daily.DEFAULT_TOOLKIT,multitask=False):
     if os.geteuid()==0:
         menu(screen,'Run the TUI as your desktop user for this check',['Back'])
         return
@@ -226,7 +229,10 @@ def desktop_check(screen,cfg,opts):
     curses.def_prog_mode()
     curses.endwin()
     try:
-        args=[sys.executable,str(BASE/'idlebench.py'),'--check-desktop',*opts.options()]
+        args=[sys.executable,str(BASE/'idlebench.py')]
+        args+=['--check-desktop-light','--input-backend',backend] if backend else ['--check-desktop',*opts.options()]
+        if browser:
+            args=[sys.executable,str(BASE/'idlebench.py'),'--check-desktop-multitasking' if multitask else '--check-desktop-everyday','--input-backend',backend,'--everyday-browser',browser,'--everyday-toolkit',toolkit]
         display=cfg.get('wayland_display','auto')
         if display and display!='auto':
             args.extend(['--wayland-display',display])
@@ -243,7 +249,7 @@ def desktop_check(screen,cfg,opts):
         screen.refresh()
 
 
-def desktop_menu(screen,cfg,opts,workloads,gs,settings):
+def desktop_menu(screen,cfg,opts,workloads,gs,settings,append_work=()):
     pos=0
     selectors={
         5:('Focus mode','mode',('persistent','legacy'),['Persistent','Legacy']),
@@ -253,7 +259,7 @@ def desktop_menu(screen,cfg,opts,workloads,gs,settings):
            ['Trace collections','Disable automatic GC while sampling','Normal · no tracing'])
     }
     while True:
-        chosen=opts.workloads(workloads)
+        chosen=opts.workloads(workloads)+list(append_work)
         seconds=estimate(dict(settings,focus_interval=opts.interval),gs,chosen)
         labels=['Enable desktop tests     '+('Yes' if opts.enabled else 'No'),
                 'Include synthetic tests  '+('No · desktop only' if opts.enabled and not opts.synthetic else 'Yes')]
@@ -336,23 +342,72 @@ def setup(stdscr):
             return ['--resume','--output',str(paths[i].parent)]
         if choice==5:menu(stdscr,'System information',['Driver: '+read(SYS/'current_driver'),'Current: '+read(GOV),'Available: '+', '.join(available),'Back'],info=description() if 'nap' in available else None);continue
         desktop=DesktopOptions()
+        light_mode=0
+        light_modes=['Off','Light only','Append Light','Everyday only','Append Everyday','Light + Everyday only','Append Light + Everyday',
+                     'Multitasking only','Append Multitasking','Everyday + Multitasking only',
+                     'Append Everyday + Multitasking','All three only','Append all three']
+        session_choices=[[],[light.WORK],[light.WORK],[daily.WORK],[daily.WORK],light.WORKS[:2],light.WORKS[:2],
+                         [multi.WORK],[multi.WORK],light.BROWSER_WORKS,light.BROWSER_WORKS,light.WORKS,light.WORKS]
+        browsers=('auto',*daily.BROWSERS)
+        browser='auto'
+        toolkit=daily.DEFAULT_TOOLKIT
+        backend='auto'
         source=None
         profile='standard';gs=[g for g in cfg['governors'] if g in available];ws=PROFILE_WORK[profile].copy();runs=3;inhibit=cfg.get('inhibit',True);ref=gs[0] if gs else ''
         j=0
         while True:
             r,i,d,cy,w,re=PROFILES[profile];c=dict(rounds=runs,idle_duration=i,duration=d,cyclic_duration=cy,warmup=w,rest=re)
             c['focus_interval']=desktop.interval
-            chosen=desktop.workloads(ws)
+            exclusive=light_mode in (1,3,5,7,9,11)
+            chosen=[] if exclusive else desktop.workloads(ws)
+            if light_mode:
+                chosen.extend(session_choices[light_mode])
             synthetic_label=str(len(ws)) if not desktop.enabled or desktop.synthetic else 'Off · desktop only'
+            if exclusive:
+                synthetic_label='Off · '+light_modes[light_mode]
             labels = ['Profile: '+profile, 'Governors: '+', '.join(gs), 'Synthetic workloads: '+synthetic_label,
                       'Repetitions: '+str(runs), 'Reference: '+ref, 'Inhibition: '+('On' if inhibit else 'Off'),
                       'Calibration: '+(source.name if source else 'Automatic'),
-                      'Desktop responsiveness: '+desktop.label(),
+                      'Desktop responsiveness: '+('Off · '+light_modes[light_mode] if exclusive else desktop.label()),
+                      'Desktop sessions: '+light_modes[light_mode]+(' · '+backend if light_mode else ''),
                       f'Start ({estimate(c,gs,chosen)/60:.1f} min, {len(gs)*len(chosen)*runs} measurements)', 'Back']
             j=menu(stdscr,'New benchmark',labels,j,info=description() if 'nap' in gs else None)
-            if j is None or j==9:break
+            if j is None or j==10:break
+            if j==8:
+                pos=0
+                while True:
+                    pos=menu(stdscr,'Desktop sessions · experimental',
+                             ['Workloads: '+light_modes[light_mode],'Input backend: '+backend,
+                              'Run Desktop Light check','Browser: '+browser,'Run Desktop Everyday check','Browser toolkit: '+toolkit,'Run Desktop Multitasking check','Back'],pos,
+                             'Moves the mouse and scrolls. Save your work and leave the desktop untouched.')
+                    if pos is None or pos==7:
+                        break
+                    if pos==0:
+                        k=menu(stdscr,'Desktop sessions',light_modes,light_mode)
+                        if k is not None:
+                            light_mode=k
+                    elif pos==1:
+                        k=menu(stdscr,'Input backend',list(light.BACKENDS),light.BACKENDS.index(backend))
+                        if k is not None:
+                            backend=light.BACKENDS[k]
+                    elif pos==2:
+                        desktop_check(stdscr,cfg,None,backend)
+                    elif pos==3:
+                        k=menu(stdscr,'Everyday browser',list(browsers),browsers.index(browser))
+                        if k is not None:
+                            browser=browsers[k]
+                    elif pos in (4,6):
+                        desktop_check(stdscr,cfg,None,backend,browser,toolkit,pos==6)
+                    elif pos==5:
+                        k=menu(stdscr,'Browser toolkit',list(daily.TOOLKITS),daily.TOOLKITS.index(toolkit))
+                        if k is not None:
+                            toolkit=daily.TOOLKITS[k]
+                continue
+            if j in (2,7) and exclusive:
+                menu(stdscr,'Choose an Append mode to combine tests',['Back'])
+                continue
             if j==7:
-                desktop_menu(stdscr,cfg,desktop,ws,gs,c)
+                desktop_menu(stdscr,cfg,desktop,ws,gs,c,session_choices[light_mode])
             if j==2 and desktop.enabled and not desktop.synthetic:
                 if menu(stdscr,'Synthetic tests are off',['Enable and edit','Back'])!=0:
                     continue
@@ -380,13 +435,23 @@ def setup(stdscr):
             if j==4 and gs:
                 k=menu(stdscr,'Reference',gs);
                 if k is not None:ref=gs[k]
-            if j==8:
+            if j==9:
                 if not gs or not chosen:
                     menu(stdscr,'Select a governor and at least one workload',['Back'])
                     continue
                 args=['--profile',profile,'--governors',','.join(gs),'--workloads',','.join(chosen),
                       '--runs',str(runs),'--reference',ref,'--output',str(root/time.strftime('%Y%m%d-%H%M%S'))]
-                if desktop.enabled:
+                if light_mode:
+                    args+=['--input-backend',backend]
+                    if set(light.BROWSER_WORKS).intersection(chosen):
+                        args+=['--everyday-browser',browser,'--everyday-toolkit',toolkit]
+                    if not desktop.enabled or exclusive:
+                        try:
+                            args+=['--wayland-display',focus.resolve_display(cfg.get('wayland_display','auto'))]
+                        except ValueError as exc:
+                            viewer(stdscr,None,['Desktop unavailable · Q to return',str(exc)])
+                            continue
+                if desktop.enabled and not exclusive:
                     try:
                         display=focus.check(cfg.get('wayland_display','auto'),desktop.mode)
                     except Exception as exc:
@@ -397,7 +462,8 @@ def setup(stdscr):
                     args.append('--no-inhibit')
                 if source:
                     args+=['--calibration-from',str(source)]
-                if menu(stdscr,'Confirm benchmark',['Start','Cancel'])==0:
+                title='Confirm benchmark' if not light_mode else 'Desktop tests will move the mouse and scroll'
+                if menu(stdscr,title,['Start','Cancel'])==0:
                     return args
 
 def launch():

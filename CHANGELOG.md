@@ -1,5 +1,78 @@
 # Changelog
 
+## 1.7.0 — Stable release (2026-12-18)
+
+- Bring Desktop Light, Everyday and Multitasking together in the TUI and CLI. Desktop sessions remain optional, experimental and separate from synthetic scoring.
+- Compare paired rounds, individual applications, synchronization and background coverage using the Multitasking v3 schedule validated in rc3.
+- Add three reduced paired reports and updated terminal examples. Use the installed runner version for the report generator footer while preserving the original measurement version in the header.
+- Resume unfinished measurements with the original runner. See the entries below for the changes developed in each candidate.
+
+## 1.7.0-rc3 — Multitasking timing and paired round consistency
+
+- Reserve the background worker before each switch and launch. Keep all 80 periodic and 16 targeted jobs. Start a new Multitasking v3 run.
+- Report synchronization waits, periodic job collisions, full switch coverage and launch coverage. Flag waits above 20 ms and show a separate focus sensitivity check.
+- Compare paired changes by round and application. Recover diagnostics from original v2 timelines when available. Desktop results remain diagnostic only.
+
+## 1.7.0-rc2 — Targeted background work
+
+- Split 96 verified compression jobs into 80 periodic jobs and one job for each of the 12 focus switches and four launches. Keep the 384 MiB total and the Everyday foreground sequence.
+- Start each action timer after confirmation of compression progress. Record sync wait separately and verify overlap with the assigned job.
+- Show coverage by governor and round. Warn about missed overlaps and withhold paired comparisons when coverage is incomplete. Include per-application focus and launch changes in paired reports.
+- Preserve v1 reports. Start a new run for Multitasking v2. Existing CLI and TUI selections still apply.
+
+## 1.7.0-rc1 — Desktop Multitasking
+
+- Add an opt-in Everyday session with a separate compression worker, fixed input size, verification and interval logging. Keep the existing foreground actions and default profiles.
+- Run the unprivileged check with `--check-desktop-multitasking` or use **Desktop sessions** in the TUI. Select Everyday and Multitasking together for paired comparisons.
+- Include background work, timing overlap and overruns in desktop diagnostics, stability analysis and reduced exports. The HTML report compares focus and power within each governor. Desktop data stays outside the scores.
+
+## 1.6.0 — Internal release (2026-12-18)
+
+Desktop Everyday adds local browsing and verified file operations to the Plasma Wayland sessions. The final release preserves the rc6 measurements and reporting, including equal-app focus, paired round comparisons and PSys readings where available. Synthetic profiles and scores are unchanged.
+
+## 1.6.0-rc6 — Desktop focus and power
+
+- Show equal-app focus alongside package and available PSys power for Desktop Light v2 and Everyday. Keep the original switch medians available for comparison.
+- Compare paired rounds for each focus destination and launch. Flag slow individual switches without dropping samples.
+- Regenerate reports directly from rc5 results. Workloads, scoring and governor recommendations are unchanged.
+
+## 1.6.0-rc5 — Desktop Everyday browser default
+
+- Request GTK integration by default for both browser checks and measured sessions in the CLI and TUI. Automatic toolkit selection remains available for testing. Keep native Wayland, language handling and the Everyday v3 sequence unchanged.
+
+## 1.6.0-rc4 — Desktop Everyday browser language
+
+- Pass the runner’s available language settings to the temporary browser profile. Keep the generated page identical across systems.
+- Let the browser select its toolkit by default. Choose GTK in the TUI or with `--everyday-toolkit gtk` to reproduce the rc3 toolkit request. Native Wayland remains enabled.
+- Record the requested toolkit and language variables in the local report and manifest. Keep language variables out of public exports. Start fresh runs for Everyday v3.
+
+## 1.6.0-rc3 — Browser integration on Plasma
+
+- Request GTK integration for Brave and Chromium while retaining native Wayland. Remove the forced Qt platform from the browser environment only. The standalone check and the measured workload share this launch path.
+
+## 1.6.0-rc2 — Everyday browser startup
+
+- Open the local page in a regular Wayland browser window using the desktop session bus. Create the temporary profile, data, cache and state directories before launch.
+- Run `--check-everyday-browser` to check startup and focus without pointer input. Show browser output and early exit status in the terminal.
+- Everyday v2 changes the browser launch path. Start a new run and keep v1 and v2 measurements separate. Existing Light results remain comparable.
+
+## 1.6.0-rc1 — Desktop Everyday
+
+- Add an optional Plasma Wayland session that switches among Dolphin, Kate and a local page in a temporary Brave or Chromium profile. The session also launches Konsole and verifies copy, search, ZIP and restore tasks.
+- Select Light, Everyday or both in the TUI. Check Everyday without sudo using `--check-desktop-everyday`. Pin the browser with `--everyday-browser`.
+- Report browser and file timings, per-application switches, phase energy and stability separately for each workload. Keep standard profiles and governor scoring unchanged.
+
+
+## 1.5.0 — Internal release (2026-12-18)
+
+Desktop Light adds an optional KDE Plasma Wayland session to hC-idlebench. Existing profiles, governor scores and recommendations remain unchanged.
+
+- Run a short desktop check from the TUI or CLI. Choose Desktop Light alone or alongside other workloads. The helper verifies the local ydotool protocol and records the input backend.
+- Launch Dolphin, Kate and Konsole. Each measured session includes eight focus switches, ten interactions, 160 pointer moves, 80 wheel commands and six pauses totalling 36 seconds. KWin confirms activation. Visible frame presentation is outside the measurement.
+- Measure package and optional PSys energy separately during activity and pauses. Select one readable counter per package and record the source. Use MMIO as a fallback when the native interface is unavailable.
+- Compare session medians and pooled focus timings. Inspect phase power, IRQ rates, NAP prewake changes, C-state residency, pointer corrections and unusual first launches. The summary flags inconsistent rankings and limited evidence.
+- Open earlier Desktop Light runs offline. Historical results keep their original runner version and unavailable phase data remains blank. Resume interrupted runs with the original runner.
+
 ## 1.4.0 — Stable release
 
 The first public release since v1.2.0 includes the stability tools developed in v1.3.0.

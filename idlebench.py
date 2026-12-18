@@ -5,7 +5,10 @@ P=pathlib.Path
 SYS=P('/sys/devices/system/cpu/cpuidle'); GOV=SYS/'current_governor'
 BASE=P(__file__).resolve().parent
 import desktop as focus
-VERSION='1.4.0'
+import desktop_light as light
+import everyday as daily
+import multitasking as multi
+VERSION='1.7.0'
 
 def read(p): return p.read_text().strip()
 def writegov(g):
@@ -194,7 +197,7 @@ def summarize(root):
                     vals=[r[k] for r in rr if isinstance(r.get(k),(int,float)) and k!='round']
                     if vals: print(f'    {k}: median={statistics.median(vals):.5g}, min={min(vals):.5g}, max={max(vals):.5g}, sd={statistics.stdev(vals) if len(vals)>1 else float("nan"):.5g}',file=f)
 
-    compact=sorted(focus.FOCUS)+['ts_PkgWatt','Pkg_energy_J','ts_Pkg%pc8','ts_CPU%c1','idle_above_pct','idle_below_pct','hash_operations','Pkg_J_per_million_hashes','cyclic_p50_us','cyclic_p99_us','cyclic_p99.9_us','cyclic_max_us','cyclic_overflow','hackbench_s','worker_count','hashes_per_s','race_median_ms','race_total_work_s','race_max_ms','schbench_p50_us','schbench_p95_us','schbench_p99_us','schbench_p99.9_us','schbench_percentiles_parsed','battery_discharge_W','battery_power_now_W','late_bursts_pct','max_lateness_s','ts_CoreTmp','ts_PkgTmp']
+    compact=sorted(focus.FOCUS|light.METRICS|daily.METRICS|multi.METRICS)+['ts_PkgWatt','Pkg_energy_J','ts_Pkg%pc8','ts_CPU%c1','idle_above_pct','idle_below_pct','hash_operations','Pkg_J_per_million_hashes','cyclic_p50_us','cyclic_p99_us','cyclic_p99.9_us','cyclic_max_us','cyclic_overflow','hackbench_s','worker_count','hashes_per_s','race_median_ms','race_total_work_s','race_max_ms','schbench_p50_us','schbench_p95_us','schbench_p99_us','schbench_p99.9_us','schbench_percentiles_parsed','battery_discharge_W','battery_power_now_W','late_bursts_pct','max_lateness_s','ts_CoreTmp','ts_PkgTmp']
     compact += ['ts_Busy%','ts_CorWatt','Cor_energy_J'] + [k for k in keys if k.startswith(('schbench_wakeup_','schbench_request_','schbench_rps_','race_')) and k not in compact] + ['schbench_average_rps']
     reference=json.loads(read(root/'manifest.json'))['config'].get('reference','menu')
     with (root/'summary.txt').open('w') as f:
@@ -220,6 +223,8 @@ from recommend import SETS
 from scoring import DEFAULT_METHOD
 PROFILE_WORK={**SETS, 'extension':EXT_WORK}
 def duration_for(c,k):
+    if k in light.BROWSER_WORKS: return 140
+    if k==light.WORK: return 85
     return c['idle_duration'] if k=='idle' else c['cyclic_duration'] if k.startswith('cyclic') else 12 if k=='hackbench' else c['duration']
 def estimate(c,gs,kinds):
     overhead=9+32*focus.INTERVALS[c.get('focus_interval','fixed')]/1000 if set(kinds).intersection(focus.WORK) else 0
@@ -259,7 +264,7 @@ def reuse_calibration(source, current):
         cfg['race_calibration'] = old.get('race_calibration')
     if any(w.startswith('schbench-') for w in cfg['workloads']):
         cfg['schbench_calibration'] = old.get('schbench_calibration')
-    validate(cfg,PROFILES,WORK+EXT_WORK+focus.WORK+['video','desktop'],True)
+    validate(cfg,PROFILES,WORK+EXT_WORK+focus.WORK+light.WORKS+['video','desktop'],True)
     if 'schbench_calibration' in cfg and not cfg['schbench_calibration']['target_met']:
         raise ValueError('Source schbench calibration outside target')
     return cfg
@@ -274,7 +279,31 @@ def main():
     ap.add_argument('--focus-mode',choices=('persistent','legacy'),help='KWin focus protocol for desktop tests (default persistent)')
     ap.add_argument('--focus-interval',choices=tuple(focus.INTERVALS),help='Pause in ms (fixed 250, jitter 200–300, short 125, long 500)')
     ap.add_argument('--focus-gc',choices=focus.GC_MODES,help='Desktop helper cyclic GC (normal by default, trace, or disabled during sampling)')
+    ap.add_argument('--check-desktop-light',action='store_true',help='Short desktop usage check with real pointer movement and scrolling, without sudo')
+    ap.add_argument('--check-everyday-browser',action='store_true',help='Check only the temporary Everyday browser window without input')
+    ap.add_argument('--check-desktop-multitasking',action='store_true',help='Check the Everyday foreground and paced background work')
+    ap.add_argument('--check-desktop-everyday',action='store_true',help='Test Desktop Everyday without changing governors')
+    ap.add_argument('--everyday-toolkit',choices=daily.TOOLKITS,help=f'Browser UI integration for browser sessions (default: {daily.DEFAULT_TOOLKIT})')
+    ap.add_argument('--everyday-browser',choices=('auto',*daily.BROWSERS),help='Browser for Everyday or Multitasking')
+    ap.add_argument('--input-backend',choices=light.BACKENDS,help='Desktop session input transport (default auto)')
     a=ap.parse_args()
+    if (a.everyday_browser or a.everyday_toolkit) and (a.resume or a.tui or a.check_desktop or a.check_desktop_light):
+        ap.error('Select the browser for a new Desktop Everyday run')
+    if a.check_desktop_light or a.check_desktop_everyday or a.check_desktop_multitasking or a.check_everyday_browser:
+        if os.geteuid()==0 or any((sum((a.check_desktop_light,a.check_desktop_everyday,a.check_desktop_multitasking,a.check_everyday_browser))>1,a.check_everyday_browser and a.input_backend,a.check_desktop,a.tui,a.output,a.resume,a.estimate,a.workloads,a.profile,a.governors,a.quick,a.runs,a.desktop_focus,a.focus_gc,a.focus_mode,a.focus_interval,a.calibration_from)):
+            ap.error('Run one desktop check alone as the desktop user')
+        if a.check_everyday_browser:
+            print(f'hC-idlebench v{VERSION} · Everyday browser check',flush=True)
+            light.browser_check(a.wayland_display or json.loads(read(P(a.config))).get('wayland_display','auto'),
+                                daily.browser(a.everyday_browser or 'auto'),a.everyday_toolkit or daily.DEFAULT_TOOLKIT)
+            return
+        browser=daily.browser(a.everyday_browser or 'auto') if a.check_desktop_everyday or a.check_desktop_multitasking else None
+        label='Desktop Multitasking' if a.check_desktop_multitasking else 'Desktop Everyday' if browser else 'Desktop Light'
+        print(f'hC-idlebench v{VERSION} · {label} check',flush=True)
+        light.smoke(a.wayland_display or json.loads(read(P(a.config))).get('wayland_display','auto'),a.input_backend or 'auto',browser,a.everyday_toolkit or daily.DEFAULT_TOOLKIT,a.check_desktop_multitasking)
+        return
+    if a.input_backend and (a.tui or a.resume or a.check_desktop):
+        ap.error('Select the input backend for a new desktop session')
     if (a.focus_mode or a.focus_interval or a.focus_gc) and (a.resume or a.tui):
         ap.error('Resume uses saved focus settings. Select mode and interval in the TUI for new runs.')
     if a.wayland_display is not None and (a.resume or a.tui):
@@ -329,8 +358,29 @@ def prepare(a,root,publish):
         if a.reference:c['reference']=a.reference
         c['inhibit']=c.get('inhibit',True) and not a.no_inhibit
     from validation import validate
-    validate(c,PROFILES,WORK+EXT_WORK+focus.WORK+['video','desktop'],a.resume)
+    validate(c,PROFILES,WORK+EXT_WORK+focus.WORK+light.WORKS+['video','desktop'],a.resume)
     kinds=expanded(c);c['workloads']=kinds
+    if set(kinds).intersection(light.WORKS):
+        if not a.resume:
+            c.update(light_version=light.VERSION,light_backend=a.input_backend or 'auto')
+        if c.get('light_backend') not in light.BACKENDS or c.get('light_version')!=light.VERSION:
+            ap.error('Invalid desktop session configuration')
+    elif getattr(a,'input_backend',None):
+        ap.error('--input-backend requires a desktop session')
+    if set(light.BROWSER_WORKS).intersection(kinds):
+        if not a.resume:
+            c.update(everyday_toolkit=a.everyday_toolkit or daily.DEFAULT_TOOLKIT,everyday_version=daily.VERSION,everyday_browser=a.everyday_browser or 'auto')
+        if c.get('everyday_toolkit') not in daily.TOOLKITS or c.get('everyday_version')!=daily.VERSION or c.get('everyday_browser') not in (daily.BROWSERS if a.resume else ('auto',*daily.BROWSERS)):
+            ap.error('Invalid Desktop Everyday configuration')
+    elif getattr(a,'everyday_toolkit',None):
+        ap.error('--everyday-toolkit requires desktop-everyday or desktop-multitasking')
+    elif getattr(a,'everyday_browser',None):
+        ap.error('--everyday-browser requires desktop-everyday or desktop-multitasking')
+    if multi.WORK in kinds:
+        if not a.resume:
+            c['multitasking']=multi.config()
+        if c.get('multitasking')!=multi.config():
+            ap.error('Background workload or zlib version changed')
     if set(kinds).intersection(focus.WORK):
         if not a.resume:
             c['focus_mode']=a.focus_mode or 'persistent'
@@ -345,7 +395,7 @@ def prepare(a,root,publish):
             ap.error('Invalid desktop focus mode')
     elif a.focus_mode or a.focus_interval or a.focus_gc:
         ap.error('A focus option requires a desktop focus workload')
-    if any(k not in WORK+EXT_WORK+focus.WORK+['video','desktop'] for k in kinds) or len(set(kinds))!=len(kinds):ap.error('Invalid or duplicate workloads')
+    if any(k not in WORK+EXT_WORK+focus.WORK+light.WORKS+['video','desktop'] for k in kinds) or len(set(kinds))!=len(kinds):ap.error('Invalid or duplicate workloads')
     if any(c[k]<=0 for k in ('burst_hashes','battery_sample_s','duration','rounds','idle_duration','cyclic_duration')):ap.error('Positive settings required')
     available=read(SYS/'available_governors').split();gs=[g for g in c['governors'] if g in available]
     if not gs or len(set(gs))!=len(gs):ap.error('Select available unique governors')
@@ -364,10 +414,27 @@ def execute(a,c,kinds,gs,root,publish):
     if 'video' in kinds and not P(c['video']).is_file(): raise RuntimeError('Set video to a local file')
     if 'desktop' in kinds and not c['desktop_command']: raise RuntimeError('Set desktop_command')
     if any(k in kinds for k in ('video','desktop')) and not os.environ.get('SUDO_USER'): raise RuntimeError('GUI workloads require sudo from desktop user')
-    if set(kinds).intersection(focus.WORK+['video','desktop']):
+    if set(kinds).intersection(focus.WORK+light.WORKS+['video','desktop']):
         c['wayland_display']=focus.resolve_display(c.get('wayland_display','auto'))
         print('Wayland display:',c['wayland_display'],flush=True)
     hashes = binary_hashes(required)
+    if set(kinds).intersection(light.WORKS):
+        print('Desktop input moves the pointer and scrolls. Leave the unlocked desktop untouched.',flush=True)
+        browser=None
+        if set(light.BROWSER_WORKS).intersection(kinds):
+            browser=c['everyday_browser']=daily.browser(c['everyday_browser'])
+            current=daily.language(os.environ)
+            if a.resume and c.get('everyday_language')!=current:
+                raise ValueError('Everyday browser language changed. Resume with the original locale.')
+            c['everyday_language']=current
+            print('Desktop session browser:',browser,flush=True)
+            print(daily.context_label(c['everyday_toolkit'],current),flush=True)
+        c['light_backend']=light.probe(c['wayland_display'],c['light_backend'],browser)
+        print('Desktop input:',c['light_backend'],flush=True)
+        c['light_sources']=light.preflight()
+        for binary in light.TOOLS+((browser,) if browser else ()):
+            with open(shutil.which(binary,path=os.defpath),'rb') as f:
+                hashes[binary]=hashlib.file_digest(f,'sha256').hexdigest()
     if set(kinds).intersection(focus.WORK):
         focus.check(c['wayland_display'],c['focus_mode'])
         for app in focus.APPS:
@@ -453,6 +520,8 @@ def execute(a,c,kinds,gs,root,publish):
                             elif kind in EXT_WORK:cmd=[sys.executable,str(BASE/'extension.py'),kind,str(duration),json.dumps(c.get('race_calibration',[])),json.dumps(c.get('schbench_calibration'))]
                             elif kind=='cyclic':cmd=['cyclictest','--quiet','--mlockall','--smp','--priority=80','--interval='+str(interval),'--distance=0','--default-system','--histogram=10000','-D',str(c['cyclic_duration'])]
                             elif kind=='hackbench':cmd=['hackbench','-s','512','-l',str(c.get('hackbench_loops',2000)),'-g','15','-f','25','-P']
+                            elif kind in light.WORKS:
+                                cmd=[sys.executable,'-I',light.RELAY]
                             elif kind in focus.WORK:
                                 cmd=[sys.executable,'-I','-c',focus.RELAY,str(duration*3+30)]
                             elif kind in ('video','desktop'):
@@ -472,7 +541,14 @@ def execute(a,c,kinds,gs,root,publish):
                                 nap_before=capture() if 'nap' in gs else {}
                                 if 'nap' in gs: dump(d/'nap-before.json',nap_before)
                                 try:
-                                    if kind in focus.WORK:
+                                    if kind in light.WORKS:
+                                        app=c['everyday_browser'] if kind in light.BROWSER_WORKS else None
+                                        with light.ready(c['wayland_display'],c['light_backend'],r+1,d,browser=app,toolkit=c.get('everyday_toolkit',daily.DEFAULT_TOOLKIT),multitask=kind==multi.WORK) as channel:
+                                            before,after,power,t0,t1,e0,e1 = measure(cmd,d,c['battery_sample_s'],row,channel)
+                                        row.update(light.parse(read(d/'workload.txt'),r+1,c['light_backend'],browser=app,multitask=kind==multi.WORK))
+                                        if row.get('light_sources')!=light.source_label(c['light_sources']):
+                                            raise ValueError('Powercap selection changed after preflight')
+                                    elif kind in focus.WORK:
                                         count=c['desktop_workers'][kind]
                                         with focus.ready(c['wayland_display'],count,duration,d,c['focus_mode'],c['focus_interval'],c['focus_seed']+r,c['focus_gc']) as channel:
                                             before,after,power,t0,t1,e0,e1 = measure(cmd,d,c['battery_sample_s'],row,channel)
@@ -503,6 +579,9 @@ def execute(a,c,kinds,gs,root,publish):
                             delta={k:after[k]-v for k,v in before.items() if k in after and after[k]>=v};dump(d/'idle-delta.json',delta)
                             for key in ('usage','above','below','rejected','time'): row['idle_'+key]=sum(v for k,v in delta.items() if k.endswith('/'+key))
                             parse_turbostat(d/'turbostat.txt',row)
+                            if kind in light.WORKS:
+                                row['governor_position']=order.index(g)+1
+                                light.diagnostics(row,nap_before,nap_after)
                             if row['idle_usage']:
                                 for k in ('above','below'):
                                     if any(x.endswith('/'+k) for x in delta): row['idle_'+k+'_pct']=100*row['idle_'+k]/row['idle_usage']
@@ -530,6 +609,8 @@ def execute(a,c,kinds,gs,root,publish):
                                 if discharge:row['battery_discharge_W']=sum(discharge)*3600/row['power_window_s']
                             if 'bursts' in row:row['late_bursts_pct']=100*row['late_bursts']/row['bursts']
                             warnings=[]
+                            if row.get('multi_missed'): warnings.append(multi.MISS)
+                            if row.get('multi_late'): warnings.append('Background job overrun')
                             if row['nap_config_changed']: warnings.append('NAP configuration changed or unreadable')
                             if row['power_source_changed']:warnings.append('AC connection changed')
                             if row['battery_status_changed']:warnings.append('Battery charging status changed')

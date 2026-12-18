@@ -8,10 +8,14 @@ from characteristics import battery_context
 
 TOKEN=re.compile(r'[A-Za-z0-9_.+%-]{1,128}')
 CPU=re.compile(r'[A-Za-z0-9 ()@.+_\-]{1,160}')
-WARNINGS={'NAP configuration changed or unreadable','AC connection changed','Battery charging status changed','Direct RAPL unavailable','Battery window too short','Battery discharge measurement unavailable','More than 5% late bursts','Schbench calibration outside target','Schbench percentile parsing incomplete','Schbench average RPS unavailable'}
+WARNINGS={'Incomplete targeted overlap','Background job overrun','NAP configuration changed or unreadable','AC connection changed','Battery charging status changed','Direct RAPL unavailable','Battery window too short','Battery discharge measurement unavailable','More than 5% late bursts','Schbench calibration outside target','Schbench percentile parsing incomplete','Schbench average RPS unavailable'}
 METRICS={'nap_config_changed','hash_operations','late_bursts_pct','cyclic_overflow','power_source_changed','battery_status_changed','hackbench_s','cyclic_max_us','Pkg_J_per_million_hashes','hashes_per_s','schbench_average_rps','schbench_percentiles_parsed','idle_above_pct','idle_below_pct','elapsed_s','Pkg_energy_J','Cor_energy_J','battery_discharge_W','battery_power_now_W'}
 METRICS |= {f'{prefix}_p{q}_us' for prefix in ('cyclic','schbench_wakeup','schbench_request') for q in ('50','90','95','99','99.9')}
 import desktop as focus
+import desktop_light as light
+import everyday as daily
+import multitasking as multi
+METRICS |= light.METRICS | set(light.SWITCHES+daily.EXTRA_SWITCHES) | daily.METRICS | multi.METRICS | {"Sys_energy_J"}
 METRICS |= focus.FOCUS | focus.TIMING | focus.QUARTERS | {'governor_position'} | {'desktop_workers','focus_pairs'}
 def token(v):
     if not isinstance(v,str) or not TOKEN.fullmatch(v): raise ValueError('Invalid public metadata token')
@@ -25,6 +29,27 @@ def export(src,archive,method=DEFAULT_METHOD):
         m=json.loads((src/'manifest.json').read_text());c=m['config']
         safe={k:c[k] for k in ('rounds','duration','idle_duration','cyclic_duration','burst_hashes','hackbench_loops') if k in c and number(c[k])}
         safe.update(profile=token(c['profile']),workloads=[token(w) for w in c['workloads']],schbench_calibration={'target_met':c.get('schbench_calibration',{}).get('target_met') is True})
+        if set(light.WORKS).intersection(safe['workloads']) and c.get('light_backend') in light.BACKENDS[1:] and c.get('light_version') in (1,light.VERSION):
+            safe.update(light_version=int(c['light_version']),light_backend=c['light_backend'])
+            if set(light.BROWSER_WORKS).intersection(safe['workloads']) and c.get('everyday_browser') in daily.BROWSERS and c.get('everyday_version') in (1,2,daily.VERSION):
+                safe.update(everyday_browser=c['everyday_browser'],everyday_version=int(c['everyday_version']))
+                if c.get('everyday_toolkit') in daily.TOOLKITS:
+                    safe['everyday_toolkit']=c['everyday_toolkit']
+            bg=c.get('multitasking')
+            if multi.WORK in safe['workloads'] and isinstance(bg,dict):
+                runtime=bg.get('zlib')
+                if isinstance(runtime,str) and TOKEN.fullmatch(runtime):
+                    spec=multi.config()
+                    if bg.get('version')==2: spec['version']=2
+                    if bg.get('version')==1:
+                        spec=dict(version=1,jobs=96,period_ms=1000,bytes_per_job=4194304,level=1)
+                    spec['zlib']=runtime
+                    if bg==spec:
+                        safe['multitasking']=spec
+            meters=c.get('light_sources')
+            if isinstance(meters,dict):
+                safe['light_sources']={k:v for k,v in meters.items() if re.fullmatch(r'package-\d+|psys',k)
+                                       and isinstance(v,str) and re.fullmatch(r'intel-rapl(?:-mmio)?:\d+',v)}
         if c.get('focus_mode') in ('legacy','persistent'):
             safe['focus_mode']=c['focus_mode']
             if c.get('focus_gc') in focus.GC_MODES:
@@ -46,6 +71,9 @@ def export(src,archive,method=DEFAULT_METHOD):
             r=json.loads(f.read_text());i=r['round'];g=token(r['governor']);w=token(r['workload'])
             if type(i) is not int or not 1<=i<=100:raise ValueError('Invalid round')
             d=dst/f'r{i:02d}-{g}-{w}';d.mkdir()
+            light.enrich(r,f.parent)
+            if w in light.WORKS:
+                r.update(zip(light.SWITCHES+daily.EXTRA_SWITCHES,light.switch_values(r,f.parent)))
             out={k:v for k,v in r.items() if (k in METRICS or (k.startswith('ts_') and TOKEN.fullmatch(k))) and number(v)}
             out.update(round=i,governor=g,workload=w)
             if re.fullmatch(r'[0-9a-f]{64}',str(r.get('schedule_sha256',''))):out['schedule_sha256']=r['schedule_sha256']
