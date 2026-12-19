@@ -17,6 +17,13 @@ import everyday as daily
 import multitasking as multi
 METRICS |= light.METRICS | set(light.SWITCHES+daily.EXTRA_SWITCHES) | daily.METRICS | multi.METRICS | {"Sys_energy_J"}
 METRICS |= focus.FOCUS | focus.TIMING | focus.QUARTERS | {'governor_position'} | {'desktop_workers','focus_pairs'}
+def cpu_field(key,value):
+    # AMD model names can include "w/ Radeon". Keep paths out of reduced exports.
+    if key=='model name':
+        value=value.replace(' w/ ', ' w  ')
+    return CPU.fullmatch(value)
+
+
 def token(v):
     if not isinstance(v,str) or not TOKEN.fullmatch(v): raise ValueError('Invalid public metadata token')
     return v
@@ -57,11 +64,13 @@ def export(src,archive,method=DEFAULT_METHOD):
             if c.get('focus_interval') in focus.INTERVALS and c.get('focus_seed')==1404:
                 safe.update(focus_interval=c['focus_interval'],focus_seed=1404)
         mm={k:token(m[k]) for k in ('kernel','driver','version') if k in m};mm['governors']=[token(g) for g in m['governors']];mm['system_battery']=battery_context([(src,m,[])]);mm['config']=safe
+        if m.get('report_priority') in ('Balanced','Responsive','Efficiency','All'):
+            mm['report_priority']=m['report_priority']
         if m.get('original_governor'):mm['original_governor']=token(m['original_governor'])
         cpu=[]
         for l in m.get('cpu','').splitlines():
             k,sep,v=l.partition(':');k=k.strip();v=v.strip()
-            if sep and k in ('model name','vendor_id','cpu family','model','stepping') and CPU.fullmatch(v) and k not in [x.split(':')[0].strip() for x in cpu]:cpu.append(f'{k}: {v}')
+            if sep and k in ('model name','vendor_id','cpu family','model','stepping') and cpu_field(k,v) and k not in [x.split(':')[0].strip() for x in cpu]:cpu.append(f'{k}: {v}')
         mm['nap']={k:v for k,v in m.get('nap',{}).items() if k in ('/sys/devices/system/cpu/nap/power_profile','/sys/devices/system/cpu/nap/prewake') and isinstance(v,str) and TOKEN.fullmatch(v)}
         mm['cpu']='\n'.join(cpu);mm['public_export']=True
         mm['scoring_method']=method

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="430" viewBox="0 0 1100 430">
+  <rect x="0" y="0" width="1100" height="430" rx="10" fill="#151a21"/>
+  <text x="28" y="43" fill="#e8edf5" font-size="27" font-family="DejaVu Sans, sans-serif" font-weight="bold">hC-idlebench</text>
+  <text x="29" y="72" fill="#bcc9d8" font-size="16" font-family="DejaVu Sans, sans-serif" font-weight="normal">AMD Ryzen 7 8845HS w/ Radeon 780M Graphics · Extended</text>
+  <rect x="788" y="22" width="284" height="55" rx="10" fill="#242c36"/>
+  <rect x="794" y="28" width="126" height="43" rx="10" fill="#15675e"/>
+  <text x="802" y="55" fill="#e8edf5" font-size="15" font-family="DejaVu Sans, sans-serif" font-weight="bold">Simple view</text>
+  <text x="931" y="55" fill="#e8edf5" font-size="15" font-family="DejaVu Sans, sans-serif" font-weight="bold">Detailed view</text>
+  <rect x="24" y="99" width="1052" height="306" rx="10" fill="#269589"/>
+  <rect x="24" y="104" width="1052" height="305" rx="7" fill="#202731"/>
+  <text x="50" y="142" fill="#90d9cd" font-size="15" font-family="DejaVu Sans, sans-serif" font-weight="bold">YOUR RESULTS AT A GLANCE</text>
+  <text x="50" y="184" fill="#e8edf5" font-size="30" font-family="DejaVu Sans, sans-serif" font-weight="bold">Keep TEO for now</text>
+  <text x="50" y="216" fill="#bcc9d8" font-size="17" font-family="DejaVu Sans, sans-serif" font-weight="normal">5 rounds in one run · Started with TEO</text>
+  <rect x="50" y="242" width="323" height="118" rx="10" fill="#151a21"/>
+  <text x="67" y="273" fill="#bcc9d8" font-size="16" font-family="DejaVu Sans, sans-serif" font-weight="bold">Everyday balance</text>
+  <text x="67" y="309" fill="#e8edf5" font-size="22" font-family="DejaVu Sans, sans-serif" font-weight="bold">TEO / MENU</text>
+  <text x="67" y="340" fill="#e8edf5" font-size="16" font-family="DejaVu Sans, sans-serif" font-weight="normal">No clear winner</text>
+  <rect x="388" y="242" width="323" height="118" rx="10" fill="#151a21"/>
+  <text x="405" y="273" fill="#bcc9d8" font-size="16" font-family="DejaVu Sans, sans-serif" font-weight="bold">Lower energy use</text>
+  <text x="405" y="309" fill="#e8edf5" font-size="22" font-family="DejaVu Sans, sans-serif" font-weight="bold">TEO / MENU</text>
+  <text x="405" y="340" fill="#e8edf5" font-size="16" font-family="DejaVu Sans, sans-serif" font-weight="normal">No clear winner</text>
+  <rect x="726" y="242" width="323" height="118" rx="10" fill="#151a21"/>
+  <text x="743" y="273" fill="#bcc9d8" font-size="16" font-family="DejaVu Sans, sans-serif" font-weight="bold">Faster responses</text>
+  <text x="743" y="309" fill="#e8edf5" font-size="22" font-family="DejaVu Sans, sans-serif" font-weight="bold">TEO / NAP</text>
+  <text x="743" y="340" fill="#e8edf5" font-size="16" font-family="DejaVu Sans, sans-serif" font-weight="normal">No clear winner</text>
+  <text x="50" y="391" fill="#bcc9d8" font-size="16" font-family="DejaVu Sans, sans-serif" font-weight="normal">Next step  · No further test is needed unless you want to check a particular application.</text>
+</svg>

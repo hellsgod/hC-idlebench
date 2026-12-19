@@ -118,7 +118,7 @@ class Multitasking(unittest.TestCase):
         gov.write_text('teo')
         for mode,works in [(7,[multi.WORK]),(9,light.BROWSER_WORKS),(11,light.WORKS)]:
             with patch.multiple(tui,BASE=self.root,SYS=self.root,GOV=gov),patch('desktop.resolve_display',return_value='wayland-1'),patch(
-                    'tui.menu',side_effect=[0,8,0,mode,7,9,0]):
+                    'tui.menu',side_effect=[1,8,0,mode,7,9,0]):
                 args=tui.setup(None)
             self.assertEqual(args[args.index('--workloads')+1],','.join(works))
             with patch.multiple(idlebench,SYS=self.root,GOV=gov),patch.object(

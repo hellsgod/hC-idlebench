@@ -191,7 +191,7 @@ def controls(root, manifest):
         if not isinstance(hashes,dict) or not needed.issubset(hashes) or any(
             not isinstance(h,str) or len(h)!=64 or set(h)-set('0123456789abcdef') for h in hashes.values()):
             raise ValueError('Missing or invalid tool hashes')
-    elif manifest['version'] in ('1.3.0-rc2','1.3.0-rc3','1.3.0-rc4','1.3.0-rc5','1.3.0','1.4.0-rc1','1.4.0-rc2','1.4.0-rc3','1.4.0-rc4','1.4.0-rc5','1.4.0-rc6','1.4.0-rc7','1.4.0-rc8','1.4.0-rc9','1.4.0','1.5.0-rc1','1.5.0-rc2','1.5.0-rc3','1.5.0-rc4','1.5.0','1.6.0-rc1','1.6.0-rc2','1.6.0-rc3','1.6.0-rc4','1.6.0-rc5','1.6.0-rc6','1.6.0','1.7.0-rc1','1.7.0-rc2','1.7.0-rc3','1.7.0'):
+    elif manifest['version'] in ('1.3.0-rc2','1.3.0-rc3','1.3.0-rc4','1.3.0-rc5','1.3.0','1.4.0-rc1','1.4.0-rc2','1.4.0-rc3','1.4.0-rc4','1.4.0-rc5','1.4.0-rc6','1.4.0-rc7','1.4.0-rc8','1.4.0-rc9','1.4.0','1.5.0-rc1','1.5.0-rc2','1.5.0-rc3','1.5.0-rc4','1.5.0','1.6.0-rc1','1.6.0-rc2','1.6.0-rc3','1.6.0-rc4','1.6.0-rc5','1.6.0-rc6','1.6.0','1.7.0-rc1','1.7.0-rc2','1.7.0-rc3','1.7.0','1.8.0-rc1','1.8.0-rc2','1.8.0-rc3','1.8.0-rc4','1.8.0'):
         raise ValueError('Missing tool hashes')
     out['binary_sha256'] = hashes
     out['tools'] = None if hashes else read(root/'tool-versions.json')

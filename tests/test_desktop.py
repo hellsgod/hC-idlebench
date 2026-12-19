@@ -72,7 +72,7 @@ print('closed')
         (self.root/'config.json').write_text('{"governors":["menu","teo"]}')
         (self.root/'available_governors').write_text('menu teo')
         with patch.multiple(tui,BASE=self.root,SYS=self.root,GOV=self.root/'available_governors'), patch(
-                'tui.menu',side_effect=[0,7,0,6,1,7,1,9,9,0]),patch('desktop.check',return_value='wayland-1') as check:
+                'tui.menu',side_effect=[1,7,0,6,1,7,1,9,9,0]),patch('desktop.check',return_value='wayland-1') as check:
             args=tui.setup(None)
         check.assert_called_once()
         self.assertEqual(args[args.index('--focus-gc')+1],'disabled')

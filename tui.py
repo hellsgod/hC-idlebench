@@ -295,25 +295,34 @@ def desktop_menu(screen,cfg,opts,workloads,gs,settings,append_work=()):
 
 def setup(stdscr):
     from napdiag import description
+    import guided
     root=BASE/'results';available=read(SYS/'available_governors').split() if (SYS/'available_governors').is_file() and GOV.is_file() else [];cfg=json.loads(read(BASE/'config.json'))
     while True:
-        choice=menu(stdscr,'Main menu',['New benchmark','Resume benchmark','View results','Stability analysis','Desktop check','System information','Exit'])
-        if choice is None or choice==6:return
-        if choice==4:
+        choice=menu(stdscr,'Main menu',['Guided benchmark · Start here','Advanced benchmark','Resume benchmark',
+                      'View results','Stability analysis','Desktop check','System information','About CPU idle governors','Exit'])
+        if choice is None or choice==8:return
+        if choice==0:
+            args=guided.wizard(stdscr,root,SYS,GOV,cfg)
+            if args:return args
+            continue
+        if choice==7:
+            viewer(stdscr,None,guided.ABOUT)
+            continue
+        if choice==5:
             desktop_check(stdscr,cfg,DesktopOptions())
             continue
-        if choice==3:
+        if choice==4:
             stability_menu(stdscr,root)
             continue
-        if not available and choice!=2:
+        if not available and choice!=3:
             menu(stdscr,'CPUIdle unavailable · offline reports only',['Back'])
             continue
-        if choice in (1,2):
-            paths=sorted(root.glob('*/manifest.json'),reverse=True);paths=[p for p in paths if (p.parent/'summary.txt').exists() or choice==1]
+        if choice in (2,3):
+            paths=sorted(root.glob('*/manifest.json'),reverse=True);paths=[p for p in paths if (p.parent/'summary.txt').exists() or choice==2]
             if not paths:menu(stdscr,'No saved runs',['Back']);continue
             i=menu(stdscr,'Select run',[p.parent.name for p in paths]);
             if i is None:continue
-            if choice==2:
+            if choice==3:
                 folder=paths[i].parent
                 from recommend import evaluate
                 selected=menu(stdscr,'Scoring method',['Method 4','Method 3 (historical)'])
@@ -340,7 +349,7 @@ def setup(stdscr):
                     else:menu(stdscr,'Report unavailable',['Back'])
                 continue
             return ['--resume','--output',str(paths[i].parent)]
-        if choice==5:menu(stdscr,'System information',['Driver: '+read(SYS/'current_driver'),'Current: '+read(GOV),'Available: '+', '.join(available),'Back'],info=description() if 'nap' in available else None);continue
+        if choice==6:menu(stdscr,'System information',['Driver: '+read(SYS/'current_driver'),'Current: '+read(GOV),'Available: '+', '.join(available),'Back'],info=description() if 'nap' in available else None);continue
         desktop=DesktopOptions()
         light_mode=0
         light_modes=['Off','Light only','Append Light','Everyday only','Append Everyday','Light + Everyday only','Append Light + Everyday',
@@ -371,7 +380,7 @@ def setup(stdscr):
                       'Desktop responsiveness: '+('Off · '+light_modes[light_mode] if exclusive else desktop.label()),
                       'Desktop sessions: '+light_modes[light_mode]+(' · '+backend if light_mode else ''),
                       f'Start ({estimate(c,gs,chosen)/60:.1f} min, {len(gs)*len(chosen)*runs} measurements)', 'Back']
-            j=menu(stdscr,'New benchmark',labels,j,info=description() if 'nap' in gs else None)
+            j=menu(stdscr,'Advanced benchmark',labels,j,info=description() if 'nap' in gs else None)
             if j is None or j==10:break
             if j==8:
                 pos=0

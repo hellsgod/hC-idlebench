@@ -2,14 +2,120 @@
 
 **Your hardware. Your workload. Your kernel.**
 
-A standalone Linux CPU idle governor benchmark for exploring the trade-offs between energy efficiency, wakeup latency and responsiveness. It does not attempt to identify a universally superior governor. linux-hC and NAP are not required.
+hC-idlebench compares Linux CPU idle governors on your own machine. It helps you decide whether to keep your current setting or try another governor for lower power use or faster responses. You can use your distribution's kernel. Neither linux-hC nor NAP is required.
+
+[Requirements](#requirements-and-installation) · [Advanced benchmark](#advanced-benchmark) · [Example reports](#example-reports) · [Scoring](#methodology-and-scoring) · [Troubleshooting](#troubleshooting)
+
+## New to CPU idle governors? Start here!
+
+**Unsure what to pick? Choose Guided benchmark → Everyday balance → Standard.** You can review the estimated duration and cancel before any settings change.
+
+### What does a governor do?
+
+When a CPU has no work to do, it can enter a sleep state. Deeper sleep can save energy, but waking up can take longer. The CPU idle governor chooses how deeply to sleep during each pause. This happens while your computer is running, even between keystrokes.
+
+The best choice depends on your hardware and what you do with it. Faster CPU wakeups may make little difference to how quickly an application opens.
+
+### Run your first comparison
+
+1. Check the [requirements](#requirements-and-installation). Extract the release into a folder you own and open a terminal in the folder containing `idlebench.py`.
+2. Start the menu as your regular user with `python3 idlebench.py`. Select **Guided benchmark · Start here**. Use the arrow keys to move, Enter to select and Q to go back.
+3. Choose your priority and how long you can leave the machine unused. The tables below explain the choices.
+4. Review the governors, power source, required tools and estimated time. Close unnecessary applications, keep the power source steady and select **Start benchmark**. The benchmark requests `sudo` to switch governors and read hardware counters. Leave the machine awake and unused until it finishes.
+5. Open `report.html` in the new folder under `results/`. From the menu, choose **View results → your run → Method 4 → View graphical report**.
+
+The benchmark temporarily switches governors and restores the original one on normal exit. It never edits your boot configuration or applies a recommendation automatically. After a forced shutdown or interruption, [check the active governor](#troubleshooting).
+
+### Which priority fits me?
+
+| I want to… | Choose |
+|---|---|
+| Balance power use and response times | **Everyday balance** |
+| Give response times more weight | **Faster responses** |
+| Prioritise lower power use | **Lower energy use** |
+| See all three perspectives side by side | **Compare all priorities** |
+
+Your choice tells the report which result to explain first. All three scores use the same measurements, so you can explore another priority without repeating the benchmark.
+
+### How much time do I need?
+
+| Profile | When to use it | 2 governors | 3 governors |
+|---|---|---:|---:|
+| **Quick** | Try it out in one round | 20 min | 29 min |
+| **Standard** | Make a first decision with three rounds | 1 h 47 min | 2 h 40 min |
+| **Extended** | Check close or inconsistent results over five rounds | 2 h 58 min | 4 h 27 min |
+
+These estimates cover the default guided tests. Allow extra time for setup, calibration and retries. The menu calculates an estimate for the governors on your machine.
+
+### What should I do with the result?
+
+Start with **Simple view**. Read **Your results at a glance**, then check **Measurement quality** for warnings. A Quick result is preliminary. If it looks promising, run Standard before changing your default.
+
+> **No clear winner is a valid result.** If your current governor is among the leading options for your priority, keeping it is a reasonable choice.
+
+## Screenshots
+
+| Choose a priority | Review before starting |
+|---|---|
+| ![Guided priority selection](docs/screenshots/guided-priority.png) | ![Review of a Standard benchmark](docs/screenshots/guided-review.png) |
+
+The terminal examples use the v1.8.0 interface with sample hardware and tool availability.
+
+### Simple view
+
+![Five rounds on the IdeaPad. TEO is among the leading options for every priority.](docs/screenshots/simple-view.svg)
+
+This condensed preview uses the [IdeaPad Extended report](docs/examples/IdeaPad.html). See [example reports](#example-reports) for the full offline HTML files.
+
+<details>
+<summary>More terminal screens and desktop options</summary>
+
+| Main menu | Choose a duration |
+|---|---|
+| ![Main menu](docs/screenshots/main-menu.png) | ![Guided test duration](docs/screenshots/guided-profile.png) |
+
+![Advanced benchmark](docs/screenshots/configuration.png)
+
+| Checks and input settings | Paired workload selection |
+|---|---|
+| ![Desktop checks](docs/screenshots/desktop-sessions.png) | ![Desktop workloads](docs/screenshots/desktop-choices.png) |
+
+</details>
+
+## Requirements and installation
+
+Use Linux with a writable CPUIdle governor interface. A comparison needs at least two available governors. Check what your kernel offers with
+
+```sh
+cat /sys/devices/system/cpu/cpuidle/available_governors
+```
+
+Install the following tools through trusted sources for your distribution.
+
+| For | Requirements |
+|---|---|
+| Guided benchmark | Python 3.12+ with curses, `sudo`, `turbostat`, `cyclictest` (rt-tests) and `schbench` |
+| Optional sleep inhibition | python-dbus and `systemd-inhibit` |
+| Open reports from the menu | `xdg-open` |
+| Optional workloads | `hackbench` for Hackbench, `mpv` for video, additional tools listed under each desktop workload |
+
+On Arch Linux, availability of `schbench` may vary. Power counters depend on your hardware and kernel. Only run trusted code and configuration with sudo. Avoid passwordless sudo rules for scripts in user-writable folders.
+
+Extract the release into a directory owned by your user. From that directory, run
+
+```sh
+python3 idlebench.py
+```
+
+No system-wide installation of hC-idlebench is needed. Checking desktop support and analysing saved results work as your regular user. Starting or resuming a benchmark requests sudo.
+
 
 ## Features
 
-- Keyboard-driven TUI and CLI with automatic detection of available governors.
+- Guided and advanced terminal setup, plus a CLI with automatic detection of available governors.
 - Repeated workloads, rotating governor order, raw measurements and CSV summaries.
 - Efficiency, Balanced and Responsive recommendations that allow ties.
-- Offline HTML reports with round rankings, metric stability and A/A comparisons across independent runs.
+- Offline HTML reports with a plain-language summary, round rankings, metric stability and A/A comparisons across independent runs.
 - Optional Plasma Wayland focus measurements with Kate and Dolphin at three CPU loads.
 - Optional Desktop Light sessions with app launches, pointer movement, scrolling and pauses.
 - Optional Desktop Everyday sessions with a temporary browser profile, a local page and verified file operations.
@@ -18,59 +124,19 @@ A standalone Linux CPU idle governor benchmark for exploring the trade-offs betw
 - Read-only NAP configuration detection, consistency checks and per-measurement diagnostics.
 - Automatic workload retry, resume and inhibitor cleanup logging.
 
-## Screenshots
+## Guided benchmark
 
-The v1.7.0 terminal views below show how to select a paired desktop comparison. They were rendered from the TUI with an example governor list.
+Choose **Guided benchmark** for a synthetic CPU idle comparison. The guided benchmark selects MENU, TEO and NAP when available. It always includes the active governor as the reference, even if it is LADDER. The time estimate uses this selection. If fewer than two qualify, use **Advanced benchmark** to select any governors the kernel offers. Open **About CPU idle governors** for a short introduction.
 
-### Terminal interface
+The review screen shows the processor, power source, selected governors, estimated time, requested sleep inhibition and required commands. Use **PgUp/PgDn** on smaller terminals. You can recheck missing tools or change your selection before starting.
 
-| Main menu | Benchmark configuration |
-|---|---|
-| ![Main menu](docs/screenshots/main-menu.png) | ![Benchmark configuration](docs/screenshots/configuration.png) |
+The runner checks permissions and samples background activity before measurements. Your priority stays the same on battery power. The [preparation guide](#preparing-your-system) covers power settings, indexing and background activity.
 
-### Desktop sessions
+## Advanced benchmark
 
-| Checks and input settings | Paired workload selection |
-|---|---|
-| ![Desktop checks](docs/screenshots/desktop-sessions.png) | ![Everyday and Multitasking](docs/screenshots/desktop-choices.png) |
+Use **Advanced benchmark** for custom selections, one-governor baselines, calibration reuse or Plasma desktop sessions. The CLI option `--report-priority` accepts `Balanced`, `Responsive`, `Efficiency` and `All`. This optional preference is saved in the manifest and retained in reduced exports. It does not affect compatibility checks between runs.
 
-See the [paired example reports](#example-reports) for the three hardware platforms. The remaining screenshots show a synthetic run on the stock Arch Linux kernel with v1.0.0-rc2.
-
-### Custom workload selection
-
-![Custom workload selection](docs/screenshots/workloads.png)
-
-### Benchmark in progress
-
-![Benchmark progress](docs/screenshots/benchmark.png)
-
-### Offline HTML report
-
-![System overview and recommendations](docs/screenshots/report-overview.png)
-
-| Package power | Wakeup latency |
-|---|---|
-| ![Package power](docs/screenshots/report-power.png) | ![Wakeup latency](docs/screenshots/report-latency.png) |
-
-![Overall scores](docs/screenshots/report-scores.png)
-
-See [example reports](#example-reports) for complete offline browser reports.
-
-## Requirements
-
-Linux with a writable CPUIdle governor interface, Python 3.12+ with curses, sudo, turbostat, cyclictest (rt-tests), and schbench. Hackbench is needed for its optional workload. Optional desktop inhibition uses python-dbus and systemd-inhibit; opening reports from the TUI uses xdg-open. Optional video requires mpv. Availability of power counters depends on hardware and kernel support.
-
-On Arch Linux, install the relevant packages from trusted repositories (schbench availability may vary). Run only trusted code and configuration with sudo. Do not grant passwordless sudo specifically to this user-writable script.
-
-## Getting started
-
-Extract the release into a directory owned by your user. From a logged-in desktop session:
-
-```sh
-python3 idlebench.py
-```
-
-The TUI requests sudo when starting or resuming a benchmark. You can check the desktop and analyse saved results as your regular user.
+### Command line
 
 To run a Quick benchmark, estimate a Standard run or resume an interrupted Quick run from the CLI, use the corresponding command below.
 
@@ -94,13 +160,29 @@ All three use idle, periodic, random, cyclic-1000, cyclic-5000, schbench-0, schb
 
 Cyclictest runs with `--quiet` and saves the final histogram in `workload.txt`. An empty or missing histogram triggers the same retry as a failed workload.
 
+## Preparing your system
+
+Keep power source, power policy, display brightness and background activity constant. Exclude the benchmark directory from file indexing (e.g. Baloo or Tracker). Check inhibition status and manually prevent sleep, locking and display changes if necessary. Do not close the lid. Avoid active charging transitions where possible. For controlled governor comparisons use the same kernel; a governor-specific AutoFDO profile may influence results.
+
+### Background activity and preflight
+
+Before calibration, a 30-second preflight samples CPU activity in six intervals. A median system Busy of at least 1%, or a process using at least 5% of one logical CPU in four of six samples, triggers a diagnostic warning. Interactive runs can retry, continue or abort; non-interactive runs continue with a warning. These provisional thresholds are hardware-dependent and do not affect scores.
+
+### NAP configuration
+
+When available, NAP's `power_profile` and `prewake` settings are displayed in the TUI and recorded in the run manifest. hC-idlebench never changes these settings. Configure them externally before starting a run and keep them constant throughout the comparison. Missing interfaces are supported; unreadable settings are marked `[unreadable]`.
+
+## Desktop workloads
+
+Guided runs use synthetic tests. To see how your desktop behaves on KDE Plasma Wayland, open **Advanced benchmark**. Choose **Desktop responsiveness** for window activation alone, or **Desktop sessions** for application launches and interaction. Start with the relevant check before running a session.
+
 ## Desktop Light (experimental)
 
 Desktop Light measures the cost of a short, repeatable Plasma Wayland session. It is off by default and does not change the governor scores. Use it to compare package energy and CPU activity for the same sequence of work.
 
 You need KWin scripting, PyGObject (Arch package `python-gobject`), Dolphin, Kate, Konsole and `ydotool` with a running `ydotoold` accessible to your desktop user. **Save your work, leave the session unlocked and take your hands off the mouse and keyboard.** Both the check and the benchmark move the real pointer and scroll. They send no clicks or keystrokes. The helper checks focus and pointer placement before scrolling. An unexpected target can interrupt the test. Check for leftover windows after an interruption.
 
-In **New benchmark → Desktop sessions**, select **Run Desktop Light check** as your regular user. Choose **Light only** for an isolated measurement or **Append Light** to keep your other selected workloads. The equivalent CLI commands for a short check and one TEO measurement are
+In **Advanced benchmark → Desktop sessions**, select **Run Desktop Light check** as your regular user. Choose **Light only** for an isolated measurement or **Append Light** to keep your other selected workloads. The equivalent CLI commands for a short check and one TEO measurement are
 
 ```bash
 ./idlebench.py --check-desktop-light
@@ -159,7 +241,7 @@ Everyday requests GTK integration for Brave and Chromium by default. This avoids
 
 Everyday passes available `LANG`, `LANGUAGE`, `LC_MESSAGES` and `LC_ALL` values to the browser. Compare the check output with the benchmark startup line because sudo may filter variables. The raw manifest and local HTML report record the requested toolkit and language variables. The browser decides which translations to use. The generated notes stay in English. Resume and A/A comparisons require matching settings. Reduced public exports omit language variables.
 
-In **New benchmark → Desktop sessions**, run **Run Desktop Everyday check** as your desktop user. Check that the page, Dolphin and Kate all scroll. Choose **Everyday only** for a standalone run, **Light + Everyday only** for both sessions or an **Append** mode to keep your other selected tests. The CLI equivalents for a short check and a single TEO measurement are
+In **Advanced benchmark → Desktop sessions**, run **Run Desktop Everyday check** as your desktop user. Check that the page, Dolphin and Kate all scroll. Choose **Everyday only** for a standalone run, **Light + Everyday only** for both sessions or an **Append** mode to keep your other selected tests. The CLI equivalents for a short check and a single TEO measurement are
 
 ```bash
 ./idlebench.py --check-desktop-everyday
@@ -189,7 +271,7 @@ The HTML report keeps Light and Everyday separate. It includes browser activatio
 
 How much does a recurring background job change application starts, focus switching and energy use? Multitasking repeats the Everyday foreground and pause schedule. One separate process runs as the desktop user. It reads a private copy of the generated notes before measurement, then compresses the same 4 MiB block in memory with zlib level 1. Each job decompresses the output and checks it byte for byte. This models intermittent CPU and memory activity. It does not write backups, scan your home directory or use a network service.
 
-Use the Everyday prerequisites and leave the desktop unlocked and untouched. The short check moves the pointer, scrolls and runs 11 background jobs (44 MiB, four periodic jobs plus three switches and four launches) without changing governors. In **New benchmark → Desktop sessions**, select **Run Desktop Multitasking check**. Then choose **Multitasking only** or **Everyday + Multitasking only** under **Workloads**. Both share the browser, toolkit and input selections.
+Use the Everyday prerequisites and leave the desktop unlocked and untouched. The short check moves the pointer, scrolls and runs 11 background jobs (44 MiB, four periodic jobs plus three switches and four launches) without changing governors. In **Advanced benchmark → Desktop sessions**, select **Run Desktop Multitasking check**. Then choose **Multitasking only** or **Everyday + Multitasking only** under **Workloads**. Both share the browser, toolkit and input selections.
 
 ```bash
 ./idlebench.py --check-desktop-multitasking
@@ -219,7 +301,7 @@ For raw timing data, see `workload.txt`. The worker records `background.spans_ms
 
 Start **Desktop check** from the main menu as your desktop user. It shows the runner version and tries eight unloaded Kate/Dolphin pairs with Persistent, Fixed and Normal GC. No governor changes or sudo are involved. Press Enter after the check to return to the menu.
 
-In **New benchmark → Desktop responsiveness**, switch **Enable desktop tests** to **Yes**. Desktop tests are off by default. Choose any combination of **Idle (0%)**, **Medium load (50%)** and **Full load (100%)**. The estimated duration and measurement count update as you change the selection.
+In **Advanced benchmark → Desktop responsiveness**, switch **Enable desktop tests** to **Yes**. Desktop tests are off by default. Choose any combination of **Idle (0%)**, **Medium load (50%)** and **Full load (100%)**. The estimated duration and measurement count update as you change the selection.
 
 - Leave **Include synthetic tests** enabled to append the selected desktop loads to the benchmark.
 - Choose **No** to run only the selected desktop loads. Your synthetic selection is preserved while you edit this benchmark. Turning desktop tests off restores that selection.
@@ -297,21 +379,28 @@ sudo ./idlebench.py --quick --governors teo --workloads desktop-50 --runs 3 --fo
 
 Use `--focus-gc normal` to check whether tracing itself changes the pattern. Review different modes in separate reports. Resume restores the saved mode. A/A comparisons and calibration reuse require matching settings.
 
-## Preparing your system
-
-Keep power source, power policy, display brightness and background activity constant. Exclude the benchmark directory from file indexing (e.g. Baloo or Tracker). Check inhibition status and manually prevent sleep, locking and display changes if necessary. Do not close the lid. Avoid active charging transitions where possible. For controlled governor comparisons use the same kernel; a governor-specific AutoFDO profile may influence results.
-
-### Background activity and preflight
-
-Before calibration, a 30-second preflight samples CPU activity in six intervals. A median system Busy of at least 1%, or a process using at least 5% of one logical CPU in four of six samples, triggers a diagnostic warning. Interactive runs can retry, continue or abort; non-interactive runs continue with a warning. These provisional thresholds are hardware-dependent and do not affect scores.
-
-### NAP configuration
-
-When available, NAP's `power_profile` and `prewake` settings are displayed in the TUI and recorded in the run manifest. hC-idlebench never changes these settings. Configure them externally before starting a run and keep them constant throughout the comparison. Missing interfaces are supported; unreadable settings are marked `[unreadable]`.
-
 ## Understanding results
 
-For a quick overview, open `report.html`. Look at **Round consistency** to see whether the leader changed across rounds. Use **Metric stability** to identify the measurements behind those changes. A governor can lead in every round by too little to earn a clear recommendation.
+Open `report.html`. **Simple view** opens with **Your results at a glance** and **Measurement quality**. Select **Detailed view** at the top for the full report, including scores where available, diagnostics and individual measurements. Use the arrow keys when the view selector has focus. Both views work offline without JavaScript. An optional inline script adds **Expand all details** and **Collapse all details** for the technical sections. Printing uses the selected view.
+
+Start with the recommendation. The starting governor is the one recorded before the benchmark. Your current setting may have changed since then.
+
+- **First impression only** applies to fewer than three rounds. A governor that looks promising has an early lead under the existing scoring rules. Keep your settings and use Standard to check repeatability.
+- **Keep** means the starting governor is among the leading options for your selected priority. **Consider switching** requires a clear alternative for that priority. With all priorities shown equally, these recommendations require agreement across all three. Everyday balance, Lower energy use and Faster responses correspond to Balanced, Efficiency and Responsive.
+- For **Faster responses**, you can check how synthetic results translate to application launches and window switching on KDE Plasma Wayland. Choose **Advanced benchmark → Desktop sessions → Everyday + Multitasking only**.
+- **CPU package power** highlights the largest absolute gap of at least 0.50 W and 25% relative to your starting governor. The report compares medians for the same workload and requires valid positive readings with the same direction in every round. This display filter leaves scores unchanged. A single workload cannot predict battery life.
+- Desktop comparisons use window activation and CPU package power. The summary highlights changes above 5% relative to the starting governor in the same direction in every round. The displayed differences use the medians. Open the table for the absolute readings. A faster activation can still be too small to notice, and application launches can behave differently.
+- Missing measurements, warnings or a starting governor outside the tested set prevent a personal switch recommendation. The summary describes one run. Compare independent runs to assess reproducibility.
+
+### Reading measurement quality
+
+Completion counts distinct planned measurements. The checks call out problems such as changed power settings, background activity and missed overlap. A successful retry counts once. Archived failed attempts are listed separately. Reduced public exports omit background logs, so the summary can only assess the available evidence.
+
+**Preliminary** means fewer than three rounds. **Repeated measurements** describes a single run with at least three rounds. **Review needed** highlights an issue with coverage, comparison or recorded checks. A complete run can still have variable latency or power readings.
+
+The coloured bars show how many measurement series had low variation. Each series follows a single metric for one governor and workload across rounds. The summary uses the existing spread rules for scored synthetic metrics, desktop package power and equal-weight window activation. The latter uses each application's median within the round. Expand **How to read variation** for counts and definitions. The bars describe the consistency of the readings, not confidence in a governor.
+
+In Detailed view, look at **Round consistency** to see whether the leader changed across rounds. Use **Metric stability** to identify the measurements behind those changes. A governor can lead in every round by too little to earn a clear recommendation.
 
 New runs use **Method 4** and save `report.html` and `recommendation.txt`. To compare scoring methods on a saved run, choose **View results** in the TUI and select a method. You can also run these commands offline without sudo.
 
@@ -323,26 +412,6 @@ python3 recommend.py results/quick --method 3
 ```
 
 Reanalysis writes `report-method4.html` and `recommendation-method4.txt` or their Method 3 equivalents. The original reports and measurements stay in place. Both commands default to Method 4 and accept `--output` for a custom filename. You can reanalyse compatible runs from earlier versions without repeating any workloads.
-
-Both methods use the same category weights (percent).
-
-| Priority | Idle efficiency | Mixed efficiency | Wakeup latency | Responsiveness | Throughput |
-|---|---:|---:|---:|---:|---:|
-| Efficiency | 35 | 35 | 10 | 10 | 10 |
-| Balanced | 25 | 25 | 20 | 20 | 10 |
-| Responsive | 10 | 15 | 30 | 35 | 10 |
-
-Scores use the median for each metric. Values within the tolerance of the best result receive full credit for that metric. Method 4 uses the larger of 5% and 2 µs for cyclictest and schbench wakeup latencies. For schbench request latencies the minimum is 10 µs. Method 3 uses a 10 µs minimum for both. Both methods use 2% for other metrics, with a minimum of 0.02 W for package power.
-
-A clear recommendation requires a lead of more than two points over each alternative in every paired round and overall. With three or more rounds, Method 4 also accounts for variation in the lead. For each competitor, it takes the median absolute deviation (MAD) of the signed round score gaps and adds it to the two-point threshold for the overall lead. For example, a MAD of 1.5 points requires an overall lead above 3.5 points. This changes only the recommendation. The scores keep their original weights.
-
-For Standard and Extended runs with at least three complete, scorable rounds, **Round consistency** follows the overall scores. Read across a priority to see who led each round. A shared first place counts as one tied outcome. Expand **Scores and gaps** to check how often each full ranking occurred, the individual scores and the distance between first and second. Rankings use unrounded values, so two displayed scores can look identical. Even a 5/5 leader can fall short of the recommendation margin.
-
-Open **Scoring details** under a priority in the HTML report to see which comparisons passed the overall and per-round checks. A negative round gap means the other governor led in that round. Runs with fewer than three repetitions show preliminary results without a scoring table. Missing metrics and quality failures can prevent scoring. These are descriptive heuristics, not statistical confidence intervals. C-state counters are diagnostic, not scored. Package energy is not total system energy or battery life.
-
-Raw per-measurement data, summary.txt, summary-full.txt, recommendation.txt, diagnostics.txt and results.csv remain available. Failed workload attempts are archived separately and retried once. The background monitor samples process activity outside the measurement window and provides diagnostics for sustained background activity.
-
-When started through sudo, hC-idlebench copies new and changed files to the output directory after each measurement and makes a full copy on exit. Let the runner finish before archiving the results.
 
 ### Reading desktop results
 
@@ -366,11 +435,47 @@ A review warning marks a change of at least 20% in either direction between the 
 
 The report includes script setup, median dispatch times, legacy load and unload medians and KWin process snapshots where available. CPU time is cumulative, RSS is resident memory. Changes include other compositor activity. The standalone analysis writes `desktop-drift.csv`. For older desktop runs without saved positions it reconstructs positions from the scheduled rotation and reads quarter medians from validated raw samples. Missing timings remain blank.
 
+## Methodology and scoring
+
+Method 4 and the historical Method 3 use the same category weights (percent).
+
+| Priority | Idle efficiency | Mixed efficiency | Wakeup latency | Responsiveness | Throughput |
+|---|---:|---:|---:|---:|---:|
+| Efficiency | 35 | 35 | 10 | 10 | 10 |
+| Balanced | 25 | 25 | 20 | 20 | 10 |
+| Responsive | 10 | 15 | 30 | 35 | 10 |
+
+Scores use the median for each metric. Values within the tolerance of the best result receive full credit for that metric. Method 4 uses the larger of 5% and 2 µs for cyclictest and schbench wakeup latencies. For schbench request latencies the minimum is 10 µs. Method 3 uses a 10 µs minimum for both. Both methods use 2% for other metrics, with a minimum of 0.02 W for package power.
+
+A clear recommendation requires a lead of more than two points over each alternative in every paired round and overall. With three or more rounds, Method 4 also accounts for variation in the lead. For each competitor, it takes the median absolute deviation (MAD) of the signed round score gaps and adds it to the two-point threshold for the overall lead. For example, a MAD of 1.5 points requires an overall lead above 3.5 points. This changes only the recommendation. The scores keep their original weights.
+
+For Standard and Extended runs with at least three complete, scorable rounds, **Round consistency** follows the overall scores. Read across a priority to see who led each round. A shared first place counts as one tied outcome. Expand **Scores and gaps** to check how often each full ranking occurred, the individual scores and the distance between first and second. Rankings use unrounded values, so two displayed scores can look identical. Even a 5/5 leader can fall short of the recommendation margin.
+
+Open **Scoring details** under a priority in the HTML report to see which comparisons passed the overall and per-round checks. A negative round gap means the other governor led in that round. Runs with fewer than three repetitions show preliminary results without a scoring table. Missing metrics and quality failures can prevent scoring. These are descriptive heuristics, not statistical confidence intervals. C-state counters are diagnostic, not scored. Package energy is not total system energy or battery life.
+
+Raw per-measurement data, summary.txt, summary-full.txt, recommendation.txt, diagnostics.txt and results.csv remain available. Failed workload attempts are archived separately and retried once. The background monitor samples process activity outside the measurement window and provides diagnostics for sustained background activity.
+
+When started through sudo, hC-idlebench copies new and changed files to the output directory after each measurement and makes a full copy on exit. Let the runner finish before archiving the results.
+
+### Measurement timing
+
+Use `ts_duration_s` for the interval reported by turbostat. The runner records how long the command took in `elapsed_s`. Their difference, `wrapper_delta_s`, includes startup and shutdown outside the turbostat interval. It cannot tell you how much CPU time the benchmark itself consumed. CPUIdle snapshots bracket the command, with thermal scans and file writes outside those snapshots.
+
+The runner checks system power supplies at both boundaries. If it finds a relevant supply at the start, it also samples the detected paths every 15 seconds by default (`power_sampling_enabled=1`). Otherwise it skips the sampling thread. A transient connection between checks can go unnoticed. Battery discharge uses the time between boundary samples (`power_window_s`).
+
+### NAP diagnostics and measurement quality
+
+Per-measurement `nap-before.json` and `nap-after.json` snapshots capture available configuration values and diagnostic data from `structure`, `latency` and `stats`. The HTML report includes NAP diagnostics. Configuration changes, unreadable settings or disappearance of previously recorded settings invalidate integrated recommendations. Changes in learned latency and statistics are diagnostic, not score penalties. Boundary sampling cannot detect transient configuration changes between snapshots.
+
+Inhibitor cleanup is recorded in `inhibition-cleanup.json`, including helper termination and release information. Successful helper exit is not independent proof that the desktop released an inhibitor. Older benchmark results remain readable even when these diagnostic files are absent.
+
+## Stability and reproducibility
+
 ### Comparing independent runs
 
 For an A/A check, benchmark the same machine three times under the same conditions. Use fresh output directories and keep the kernel, power source, governor order, NAP settings and background activity constant. The first run sets the work amounts for the other two.
 
-In the TUI, start the first **New benchmark** with **Calibration** set to **Automatic**. For the next two runs, choose the same settings and select the first run under **Calibration**. Start each run separately. The runner validates compatibility at launch.
+In the TUI, start the first **Advanced benchmark** with **Calibration** set to **Automatic**. For the next two runs, choose the same settings and select the first run under **Calibration**. Start each run separately. The runner validates compatibility at launch.
 
 Choose **Stability analysis → Compare independent runs (A/A)**. Select the runs from oldest to newest with Space or Enter. The numbers show their analysis order. Choose **Continue**, then the scoring method. Read the summary in the terminal or open the HTML report. **Saved analyses** reopens reports under `reports/`. Analysis runs as your desktop user and works without a CPUIdle interface. Place each extracted run directly under `results/` with its own `manifest.json`.
 
@@ -421,17 +526,22 @@ The following provisional rules are diagnostic only. They never change scores or
 
 Repeatability alone cannot establish whether a synthetic result translates into better application performance.
 
-### Measurement timing
+## Troubleshooting
 
-Use `ts_duration_s` for the interval reported by turbostat. The runner records how long the command took in `elapsed_s`. Their difference, `wrapper_delta_s`, includes startup and shutdown outside the turbostat interval. It cannot tell you how much CPU time the benchmark itself consumed. CPUIdle snapshots bracket the command, with thermal scans and file writes outside those snapshots.
+| What happened? | What to do |
+|---|---|
+| Guided benchmark finds fewer than two governors | Check **Advanced benchmark** for other available governors. With only one available, you can record a baseline. |
+| The review lists missing commands | Install the missing tools and recheck them before starting. |
+| Background activity is high | Close busy applications, let indexing finish and retry the [preflight](#background-activity-and-preflight). |
+| A workload failed twice | Check the failed attempt logs. Use **Resume benchmark** with the same version, kernel and configuration after resolving the cause. |
+| The HTML report does not open | Open the run's `report.html` directly in a browser or check that `xdg-open` is available. |
+| The report says **Review needed** | Read the warnings in **Detailed view** before acting on the ranking. |
 
-The runner checks system power supplies at both boundaries. If it finds a relevant supply at the start, it also samples the detected paths every 15 seconds by default (`power_sampling_enabled=1`). Otherwise it skips the sampling thread. A transient connection between checks can go unnoticed. Battery discharge uses the time between boundary samples (`power_window_s`).
+After an interruption, compare the active governor with the original governor recorded in the run's `manifest.json` under `original_governor`.
 
-### NAP diagnostics and measurement quality
-
-Per-measurement `nap-before.json` and `nap-after.json` snapshots capture available configuration values and diagnostic data from `structure`, `latency` and `stats`. The HTML report includes NAP diagnostics. Configuration changes, unreadable settings or disappearance of previously recorded settings invalidate integrated recommendations. Changes in learned latency and statistics are diagnostic, not score penalties. Boundary sampling cannot detect transient configuration changes between snapshots.
-
-Inhibitor cleanup is recorded in `inhibition-cleanup.json`, including helper termination and release information. Successful helper exit is not independent proof that the desktop released an inhibitor. Older benchmark results remain readable even when these diagnostic files are absent.
+```sh
+cat /sys/devices/system/cpu/cpuidle/current_governor
+```
 
 ## Public export and privacy
 
@@ -445,25 +555,11 @@ The export defaults to Method 4. Pass `--method 3` for historical scoring. The r
 
 Development testing covered Intel Kaby Lake Refresh (ThinkPad T480s), AMD Zen 4 (Ryzen 7 8845HS) and Zen 5 (Ryzen 9 9950X). A Quick run with the official Arch Linux kernel (MENU and TEO only) was also validated on the ThinkPad T480s. Other hardware and desktop environments need further validation. Inhibition is best effort. Short-lived background processes may be missed; thermal stabilization is not automatic. Normal cleanup restores the original governor; forced termination or power loss cannot guarantee restoration. The experimental focus workload was tested on a Ryzen 9 9950X with Plasma Wayland and KWin 6.8.4.
 
-## Development and validation
-
-Run the automated regression tests without sudo:
-
-```sh
-python3 -m unittest discover -s tests
-```
-
-See [CHANGELOG.md](CHANGELOG.md) for version-specific changes.
-
-## License
-
-GPL-3.0-only. See LICENSE. The desktop helpers retain their GPL-3.0-or-later notices. Desktop Light adapts input handling from hC-autofdo v1.4.0. External benchmark tools are separate projects with their own licenses.
-
 ## Example reports
 
 ### Desktop Everyday and Multitasking
 
-These reduced reports use v1.7.0-rc3 measurements and the v1.7.0 report generator. Each run contains three paired rounds with MENU, TEO and NAP. Open the HTML files in a browser. Expand **Round consistency** to see how the direction of the change varies across rounds.
+These reduced reports use v1.7.0-rc3 measurements and the v1.8.0 report generator. Each run contains three paired rounds with MENU, TEO and NAP. Open the HTML files in a browser. Expand **Round consistency** to see how the direction of the change varies across rounds.
 
 | Hardware | Paired report | Local copy |
 |---|---|---|
@@ -473,7 +569,7 @@ These reduced reports use v1.7.0-rc3 measurements and the v1.7.0 report generato
 
 ### Synthetic benchmarks
 
-These reduced reports come from earlier development and release-candidate runs.
+Open the [Guided Quick example](docs/examples/Guided-Quick-IdeaPad.html) locally to see a preliminary result for **Faster responses**. Compare it with the [IdeaPad Extended](docs/examples/IdeaPad.html) or [ThinkPad Extended](docs/examples/ThinkPad.html) report for repeated measurements. These examples use saved runs reanalysed with v1.8.0. The desktop CPU and stock Arch examples below retain their historical report layouts.
 
 | Hardware | Architecture | Profile | Report |
 |---|---|---|---|
@@ -483,3 +579,17 @@ These reduced reports come from earlier development and release-candidate runs.
 | Intel Core i7-8550U (Arch Linux kernel) | Kaby Lake-R | Quick | [View report](https://hellsgod.github.io/hC-idlebench/examples/Arch.html) |
 
 These illustrate the report format, not universal governor rankings.
+
+## Development and validation
+
+Run the automated regression tests without sudo:
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+Read the [v1.8.0 release notes](RELEASE-NOTES-v1.8.0.md) for upgrade instructions. See [CHANGELOG.md](CHANGELOG.md) for version-specific changes.
+
+## License
+
+GPL-3.0-only. See LICENSE. The desktop helpers retain their GPL-3.0-or-later notices. Desktop Light adapts input handling from hC-autofdo v1.4.0. External benchmark tools are separate projects with their own licenses.

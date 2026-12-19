@@ -146,7 +146,7 @@ class EverydayTests(unittest.TestCase):
         gov.write_text('teo')
         for mode,expected in [(3,daily.WORK),(5,','.join(light.WORKS[:2]))]:
             with patch.multiple(tui,BASE=self.root,SYS=self.root,GOV=gov),patch('desktop.resolve_display',return_value='wayland-1'),patch(
-                    'tui.menu',side_effect=[0,8,0,mode,3,1,7,6,0,9,0]):
+                    'tui.menu',side_effect=[1,8,0,mode,3,1,7,6,0,9,0]):
                 args=tui.setup(None)
             self.assertEqual(args[args.index('--workloads')+1],expected)
             self.assertEqual(args[args.index('--everyday-browser')+1],'brave')

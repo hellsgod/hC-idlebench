@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.8.0 — Stable release (2026-12-19)
+
+- Guide new users from their first comparison to a recommendation based on their chosen priority.
+- Open reports in Simple view with measurement quality, preliminary leads and workload-specific power differences. Keep full diagnostics in Detailed view.
+- Update the README, terminal examples and sample reports. Retain the rc4 measurement and scoring behaviour.
+- See [release notes](RELEASE-NOTES-v1.8.0.md) for upgrade instructions.
+
+## 1.8.0-rc4 — Guidance after a benchmark
+
+- Show preliminary leads and close results by priority in Quick reports. Keep switch advice for repeated measurements.
+- Suggest a next test based on the selected priority and the available measurements.
+- Highlight large workload-specific CPU package power differences without changing scoring or measurements.
+
+## 1.8.0-rc3 — Guided benchmark
+
+- Limit guided comparisons to available MENU, TEO and NAP plus the active governor. Include LADDER only when active. Advanced selection and saved runs are unchanged.
+- Start with a priority, an estimated duration and a review of your system. Check required commands before launching the existing benchmark runner.
+- Keep the previous setup under Advanced benchmark. Add an introduction to CPU idle governors.
+- Use the selected priority in the HTML summary. Preserve all three ratings, the original scoring rules, the workload schedules and the measurement process.
+- Save the display preference separately from benchmark settings. Preserve it on resume and in reduced exports. Resume older runs with the version that started them.
+
+## 1.8.0-rc2 — Report views and measurement quality
+
+- Header fix. Display the CPU model in both views and preserve AMD model names containing `w/` in reduced exports. Show a readable fallback when the model is unavailable.
+
+- Open benchmark reports in Simple view. Switch to Detailed view for all previous sections, with optional controls to expand or collapse the technical details.
+- Show completion, repetitions, warnings and variation separately. Use the existing spread rules and distinguish rounds within one run from independent runs.
+- Bring background and timing warnings into the first screen, including recovered Multitasking v2 diagnostics. Keep the measurement protocol, scoring rules and terminal interface unchanged.
+- Regenerate reports locally with `report.py`. Resume unfinished measurements with their original runner.
+
+
+## 1.8.0-rc1 — Your results at a glance
+
+- Start the offline report with a plain-language interpretation and a next step based on the governor recorded before testing.
+- Reuse the existing recommendation sets for all three priorities. Distinguish short runs, incomplete data, warnings and missing comparisons.
+- Show desktop activation and package power changes in milliseconds and watts. Keep desktop measurements outside the overall scores.
+- Refresh the three paired examples. Workloads, scoring, defaults and TUI controls remain unchanged. Use the original runner to resume interrupted runs.
+
 ## 1.7.0 — Stable release (2026-12-18)
 
 - Bring Desktop Light, Everyday and Multitasking together in the TUI and CLI. Desktop sessions remain optional, experimental and separate from synthetic scoring.

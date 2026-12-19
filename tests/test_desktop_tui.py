@@ -24,7 +24,7 @@ class DesktopMenu(unittest.TestCase):
         self.enterContext(patch.multiple(tui,BASE=self.root,SYS=self.root,GOV=self.gov))
 
     def test_teo_validation_run(self):
-        path=[0,0,list(tui.PROFILES).index('quick'),1,0,2,3,3,2,7,0,1,2,4,9,9,0]
+        path=[1,0,list(tui.PROFILES).index('quick'),1,0,2,3,3,2,7,0,1,2,4,9,9,0]
         with patch('tui.menu',side_effect=path) as menu,patch('desktop.check',return_value='wayland-1'):
             args=tui.setup(None)
         options=dict(zip(args[::2],args[1::2]))
@@ -44,7 +44,7 @@ class DesktopMenu(unittest.TestCase):
         self.assertIn(output.call_args.args[0].split(': ')[1].split(' minutes')[0]+' min',estimate)
 
     def test_only_full_load_and_custom_check(self):
-        with patch('tui.menu',side_effect=[0,7,1,2,3,5,1,6,3,7,0,8,None,9,0]),patch(
+        with patch('tui.menu',side_effect=[1,7,1,2,3,5,1,6,3,7,0,8,None,9,0]),patch(
                 'desktop.check',return_value='wayland-1'),patch('tui.desktop_check') as check:
             args=tui.setup(None)
         options=check.call_args.args[2]
@@ -53,7 +53,7 @@ class DesktopMenu(unittest.TestCase):
         self.assertTrue(set(options.options()).issubset(args))
 
     def test_off_restores_synthetic_selection(self):
-        with patch('tui.menu',side_effect=[0,7,1,0,9,9,0]),patch('desktop.check') as check:
+        with patch('tui.menu',side_effect=[1,7,1,0,9,9,0]),patch('desktop.check') as check:
             args=tui.setup(None)
         self.assertNotIn('--focus-mode',args)
         self.assertEqual(args[args.index('--workloads')+1].split(','),tui.PROFILE_WORK['standard'])
@@ -61,7 +61,7 @@ class DesktopMenu(unittest.TestCase):
 
     def test_main_check_without_governor_interface(self):
         self.gov.unlink()
-        with patch('tui.menu',side_effect=[4,6]),patch('tui.desktop_check') as check:
+        with patch('tui.menu',side_effect=[5,8]),patch('tui.desktop_check') as check:
             self.assertIsNone(tui.setup(None))
         self.assertEqual(check.call_args.args[2],tui.DesktopOptions())
 

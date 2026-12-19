@@ -8,7 +8,7 @@ import desktop as focus
 import desktop_light as light
 import everyday as daily
 import multitasking as multi
-VERSION='1.7.0'
+VERSION='1.8.0'
 
 def read(p): return p.read_text().strip()
 def writegov(g):
@@ -286,7 +286,13 @@ def main():
     ap.add_argument('--everyday-toolkit',choices=daily.TOOLKITS,help=f'Browser UI integration for browser sessions (default: {daily.DEFAULT_TOOLKIT})')
     ap.add_argument('--everyday-browser',choices=('auto',*daily.BROWSERS),help='Browser for Everyday or Multitasking')
     ap.add_argument('--input-backend',choices=light.BACKENDS,help='Desktop session input transport (default auto)')
+    ap.add_argument('--report-priority',choices=('Balanced','Responsive','Efficiency','All'),
+                    help='Highlight a priority in the HTML report without changing scores')
     a=ap.parse_args()
+    if a.report_priority and (a.resume or a.tui or not a.output or a.check_desktop or
+                              a.check_desktop_light or a.check_desktop_everyday or
+                              a.check_desktop_multitasking or a.check_everyday_browser):
+        ap.error('Use --report-priority with a new benchmark only')
     if (a.everyday_browser or a.everyday_toolkit) and (a.resume or a.tui or a.check_desktop or a.check_desktop_light):
         ap.error('Select the browser for a new Desktop Everyday run')
     if a.check_desktop_light or a.check_desktop_everyday or a.check_desktop_multitasking or a.check_everyday_browser:
@@ -460,6 +466,10 @@ def execute(a,c,kinds,gs,root,publish):
         raise SystemExit('Preflight aborted')
     original=read(GOV)
     meta={'binary_sha256':hashes,'scoring_method':DEFAULT_METHOD,'config':c,'governors':gs,'kernel':os.uname().release,'driver':read(SYS/'current_driver'),'cmdline':read(P('/proc/cmdline')),'version':VERSION,'original_governor':original,**metadata()}
+    priority=(json.loads(read(root/'manifest.json')).get('report_priority') if a.resume
+              else getattr(a,'report_priority',None))
+    if priority is not None:
+        meta['report_priority']=priority
     if not a.resume:
         source = a.calibration_from
         if source:

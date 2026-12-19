@@ -11,12 +11,14 @@ import desktop_light as light
 import everyday as daily
 import multitasking as multi
 import light_summary
+import overview
+import report_view
 
 def esc(x): return html.escape(str(x), quote=True)
 def finite(x): return isinstance(x,(int,float)) and math.isfinite(x)
 COLORS=['#5684b8','#c18a32','#388d79','#9365b8','#bd6571']
 CSS="""*{box-sizing:border-box} :root{color-scheme:light dark;--bg:#f5f7fa;--panel:#fff;--ink:#202b38;--muted:#526273;--border:#dce2e9} @media(prefers-color-scheme:dark){:root{--bg:#15191f;--panel:#20262e;--ink:#e6edf5;--muted:#aab8c8;--border:#3c4653}} body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif} main{max-width:1050px;margin:auto;padding:28px 18px} header,section,details{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:20px;margin:0 0 18px} h1,h2,h3{line-height:1.2;margin:0 0 12px} h1{font-size:32px} h2{font-size:22px} h3{font-size:16px} p{margin:8px 0} .muted,small{color:var(--muted)} .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px} .tile{border:1px solid var(--border);border-radius:8px;padding:12px;min-width:0;overflow-wrap:anywhere} .barrow{display:grid;grid-template-columns:75px 1fr 100px;gap:8px;align-items:center;margin:5px 0} .track{background:var(--bg);height:17px;border-radius:4px;overflow:hidden} .fill{height:100%;border-radius:4px} .num{text-align:right;font-variant-numeric:tabular-nums} .metric{margin:15px 0;break-inside:avoid} .legend{display:flex;gap:15px;flex-wrap:wrap} .dot{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px} svg{width:100%;height:auto;color:var(--muted)} pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace} summary{cursor:pointer;font-weight:600} .warn{border-left:4px solid #c18a32;padding-left:12px} table{border-collapse:collapse;width:100%;font-size:13px} td,th{padding:6px;border-bottom:1px solid var(--border);text-align:left} .scroll{overflow-x:auto} @media print{:root{color-scheme:light;--bg:#fff;--panel:#fff;--ink:#111;--muted:#444;--border:#ccc} main{padding:0} section{break-inside:auto} .tile,.metric{break-inside:avoid} *{print-color-adjust:exact}} @media(max-width:480px){.barrow{grid-template-columns:55px 1fr 78px} main{padding:10px} section,header,details{padding:12px}}"""
-CSS += light_summary.CSS
+CSS += light_summary.CSS + overview.CSS + report_view.CSS
 CSS += ".decision{padding:16px;margin-bottom:12px}.decision details{padding:10px;margin:12px 0 0}.decision summary{font-weight:600}.decision td,.decision th{white-space:nowrap;text-align:right}.decision :is(td,th):first-child{text-align:left}.decision h3{margin-bottom:6px}.decision .scroll{margin:8px 0}"
 
 CSS += ".stability details{padding:12px;margin:10px 0}.stability summary{font-weight:600}.stability .scroll{overflow-x:auto}.stability td,.stability th{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.stability tr>:nth-child(-n+3){text-align:left}.stability tbody tr:nth-child(odd){background:var(--bg)}"
@@ -104,6 +106,14 @@ def overall_panel(scores, method, rounds):
     return ''.join(out) + '</section>'
 
 
+def cpu_label(raw):
+    for line in str(raw or '').splitlines():
+        key,sep,value=line.partition(':')
+        if sep and key.strip()=='model name' and value.strip():
+            return value.strip()
+    return 'CPU model unavailable'
+
+
 def generate(root, output=None, method=DEFAULT_METHOD):
     root=Path(root); m,rows=load(root); cfg=m['config']; gs=m['governors']; n=cfg['rounds']
     colors=governor_colors(gs)
@@ -134,11 +144,23 @@ def generate(root, output=None, method=DEFAULT_METHOD):
                 if i-1 in a:add(f'<line x1="{x(i-1)}" y1="{y(a[i-1])}" x2="{x(i)}" y2="{y(v)}" stroke="{colors[g]}" stroke-width="2"/>')
                 add(f'<circle cx="{x(i)}" cy="{y(v)}" r="4" fill="{colors[g]}"><title>{esc(g)} round {i}: {v:.4g} {esc(unit)}</title></circle>')
         add('</svg><small>Round number · '+esc(unit)+' · Missing rounds are not connected.</small></div>')
-    cpu=re.search(r'^model name\s*:\s*(.+)$',str(m.get('cpu','')),re.M)
+    cpu=cpu_label(m.get('cpu'))
     expected={(g,w,i) for g in gs for w in cfg.get('workloads',[]) for i in range(1,n+1)}
     actual={(r['governor'],r['workload'],r['round']) for r in rows}
-    add('<header><h1>hC-idlebench</h1><p class="muted">Your hardware. Your workload. Your kernel.</p><div class="grid">')
-    for k,v in [('CPU',cpu.group(1) if cpu else 'Unknown'),('Kernel',m.get('kernel','Unknown')),('Idle driver',m.get('driver','Unknown')),('Profile',cfg.get('profile','Unknown')),('Measurements',f'{len(actual & expected)} / {len(expected)}'),('Repetitions',n),('Benchmark version',m.get('version','Unknown')),('Original governor',m.get('original_governor','Unknown'))]:add(tile(k,v))
+    bg_version=(cfg.get('multitasking') or {}).get('version',2)
+    if bg_version==2:
+        for r in rows:
+            if r['workload']==multi.WORK and 'multi_targeted_jobs' in r and r['governor'] in gs:
+                path=root/f"r{r['round']:02d}-{r['governor']}-{multi.WORK}"/'workload.txt'
+                multi.enrich_v2(r,path)
+    targeted=(cfg.get('multitasking') or {}).get('version') in (2,3) or any('multi_targeted_jobs' in r for r in rows)
+    issues=report_view.warnings(root,rows,(cfg.get('multitasking') or {}).get('version'))
+    add(report_view.mast(cpu,cfg.get('profile','Unknown')))
+    add(overview.render(m,rows,decisions,issues))
+    add(report_view.quality(root,m,rows,decisions,expected,actual,issues))
+    add(report_view.OPEN)
+    add('<header><h2>Test setup</h2><div class="grid">')
+    for k,v in [('CPU',cpu),('Kernel',m.get('kernel','Unknown')),('Idle driver',m.get('driver','Unknown')),('Profile',cfg.get('profile','Unknown')),('Measurements',f'{len(actual & expected)} / {len(expected)}'),('Repetitions',n),('Benchmark version',m.get('version','Unknown')),('Original governor',m.get('original_governor','Unknown'))]:add(tile(k,v))
     add('</div></header>')
     if 'nap' in gs:
         section('NAP configuration','Read-only snapshots; older runs may not contain these settings.')
@@ -183,13 +205,6 @@ def generate(root, output=None, method=DEFAULT_METHOD):
             add('<details><summary>Metric details</summary><pre>'+esc('\n'.join(block))+'</pre></details></div>')
         add('</div>');end()
     ws=list(dict.fromkeys(cfg.get('workloads',[])+[r['workload'] for r in rows]))
-    bg_version=(cfg.get('multitasking') or {}).get('version',2)
-    if bg_version==2:
-        for r in rows:
-            if r['workload']==multi.WORK and 'multi_targeted_jobs' in r and r['governor'] in gs:
-                path=root/f"r{r['round']:02d}-{r['governor']}-{multi.WORK}"/'workload.txt'
-                multi.enrich_v2(r,path)
-    targeted=(cfg.get('multitasking') or {}).get('version') in (2,3) or any('multi_targeted_jobs' in r for r in rows)
     if set(light.BROWSER_WORKS).issubset(ws):
         section('Background work · paired changes','Diagnostic only · '+str(n)+' paired round(s)')
         add(light_summary.background_comparison(rows,gs,n,targeted))
@@ -383,9 +398,10 @@ def generate(root, output=None, method=DEFAULT_METHOD):
     for name in ('summary.txt','summary-full.txt'):
         f=root/name
         if f.exists():add('<details><summary>'+esc(name)+'</summary><pre>'+esc(f.read_text())+'</pre></details>')
+    add(report_view.CLOSE)
     add(f'<p class="muted">CPU package energy is not total system energy or battery life. C-state counters are diagnostic, not scored. Report generated by hC-idlebench v{RUNNER_VERSION}.</p>')
     dest=Path(output) if output else root/'report.html'
-    document='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>hC-idlebench report</title><style>'+CSS+'</style></head><body><main>'+''.join(out)+'</main></body></html>'
+    document='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>hC-idlebench report</title><style>'+CSS+'</style></head><body><main id="top">'+''.join(out)+'</main></body></html>'
     with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=dest.parent,delete=False) as f:
         tmp=Path(f.name);f.write(document)
     try:os.replace(tmp,dest)
